@@ -53,7 +53,7 @@
 	import { ON_REPEAT_ID } from '$lib/api';
 	import type { BrowseItem, PlaylistPage, SongItem } from '$lib/api';
 	import { playlistGesture, type RowPress } from '$lib/playlist-gesture';
-	import { canDropAt, planGroupMove, groupPositionBoundary, canDropGroupAt, orderReadbackStatus, applyPlaylistMove, planRestoreOrder, type PlaylistMove } from '$lib/reorder';
+	import { canDropAt, planGroupMove, groupPositionBoundary, canDropGroupAt, orderReadbackStatus, applyPlaylistMove, planRestoreOrder, appendPlaylistPage, type PlaylistMove } from '$lib/reorder';
 	import { getCached, putCached, invalidateCachedPrefix } from '$lib/pagecache';
 	import { thumb } from '$lib/thumb';
 	import { appearance } from '$lib/theme.svelte';
@@ -202,17 +202,16 @@
 		check();
 		let fresh = await api.getPlaylist(pid);
 		check();
-		if (fresh.sortMenu && fresh.sortMenu.selected !== 'default')
+		if (fresh.sortMenu?.selected && fresh.sortMenu.selected !== 'default')
 			throw new Error(t('selection.move_manual_required'));
 		const tokens = new Set<string>();
-		const total = subtitleCount(fresh.subtitle);
 		while (fresh.continuation) {
 			check();
 			const token = fresh.continuation;
 			if (tokens.has(token)) throw new Error(t('selection.move_not_confirmed'));
 			tokens.add(token);
-			const more = await api.getPlaylistMore(token, total);
-			fresh = { ...fresh, items: [...fresh.items, ...more.items], continuation: more.continuation };
+			const more = await api.getPlaylistMore(token);
+			fresh = { ...fresh, items: appendPlaylistPage(fresh.items, more.items), continuation: more.continuation };
 		}
 		check();
 		return fresh;
@@ -657,7 +656,10 @@
 
 	function readSort(pid: string): SavedSort | null {
 		try {
-			return JSON.parse(localStorage.getItem(SORT_STORE) ?? '{}')[pid] ?? null;
+			const saved = JSON.parse(localStorage.getItem(SORT_STORE) ?? '{}')[pid] as SavedSort | undefined;
+			// Old Plus builds saved an explicit manual-order query after a move. Account
+			// order is the source of truth; plain manual is not a local override.
+			return saved?.sort === 'default' && !saved.desc ? null : saved ?? null;
 		} catch {
 			return null;
 		}
@@ -720,19 +722,19 @@
 	async function fetchSorted(pid: string) {
 		const key = cacheKey(pid, sort, desc);
 		const current = () => pid === id && key === cacheKey(id, sort, desc);
-		const hit = getCached<PlaylistPage>(key);
-		if (hit) {
-			loadedKey = key;
-			pl = hit;
-			return;
-		}
 		resorting = true;
 		try {
-			const fresh = await api.getPlaylist(pid, fetchSort(sort), desc);
+			const fresh = await api.getPlaylist(pid, sort === 'default' && !desc ? undefined : fetchSort(sort), desc);
 			putCached(key, fresh); // still the right rows for that order, superseded or not
 			if (!current()) return;
 			loadedKey = key;
 			pl = fresh;
+			if (sort === 'default' && !desc && fresh.sortMenu?.selected && fresh.sortMenu.selected !== 'default') {
+				// If YouTube refused to switch the account to manual order, show what it
+				// actually returned instead of enabling reorder on a different sort.
+				sort = fresh.sortMenu.selected;
+				resorting = false;
+			}
 		} catch (e) {
 			if (current()) toast.error(t('toasts.sort_failed', { error: String(e) }));
 		} finally {
@@ -743,19 +745,18 @@
 
 	// Right-anchored, unlike the ⋯ menu: this button sits at the far end of the header, so a menu
 	// wider than it would run off the page opening leftwards from its left edge.
+	function restoreAccountOrder() {
+		if (moving || preparingMove || loading || resorting) return;
+		rememberSort(id, true);
+		invalidateCachedPrefix(`playlist:${id}`);
+		void load(id);
+	}
+
 	function openSort(e: MouseEvent) {
 		sortAnchor = anchorMenu(e, { align: 'right' });
 		sortOpen = true;
 	}
 
-	// Page 1 and the header agree, so the rows `a` walked in past page 1 are still the list's.
-	const sameRows = (a: PlaylistPage, b: PlaylistPage) =>
-		a.subtitle === b.subtitle &&
-		(!!b.continuation || a.items.length === b.items.length) &&
-		b.items.every((t, i) =>
-			a.items[i]?.video_id === t.video_id && a.items[i]?.set_video_id === t.set_video_id &&
-			!!a.items[i]?.unavailable === !!t.unavailable
-		);
 
 	async function load(pid: string) {
 		// A sort YouTube keeps is read back off the response below; this store only holds the ones
@@ -765,7 +766,7 @@
 		desc = saved?.desc ?? false;
 		const key = cacheKey(pid, saved && sort, desc);
 		loadedKey = key;
-		const hit = getCached<PlaylistPage>(key);
+		const hit = api.isLocalPlaylist(pid) ? getCached<PlaylistPage>(key) : undefined;
 		confirmingDelete = false;
 		editing = false;
 		expanded = false;
@@ -797,19 +798,12 @@
 			// Superseded by navigation, or by a sort picked off the cached rows while this was in
 			// the air — either way `fetchSorted` owns the page now, so drop this response.
 			if (pid !== id || sort !== askedSort || desc !== askedDesc) return;
-			// This re-reads page 1 only. When it and the header ("4,012 tracks") still match the rows
-			// on screen, keep the pages walked in behind them: dropping those is what made every
-			// search on a long playlist walk the whole list again (#316).
-			// ponytail: an edit made elsewhere that leaves page 1 and the count alone (one track
-			// swapped for another deep in the list) shows only once the cache entry expires.
-			const next =
-				pl && sameRows(pl, fresh)
-					? { ...fresh, items: pl.items, continuation: pl.continuation }
-					: fresh;
-			pl = next;
+			// A matching first page and track count cannot validate the rest of the playlist.
+			// Always replace old continuations with the real chain from this fresh response.
+			pl = fresh;
 			if (!saved) sort = fresh.sortMenu?.selected ?? 'default';
 			bgImage = pickCover(fresh.items);
-			putCached(key, next);
+			putCached(key, fresh);
 		} catch (e) {
 			if (pid !== id) return;
 			if (!hit) error = String(e);
@@ -968,23 +962,23 @@
 
 	// One page at a time, shared: the end-of-window trigger and the "load the rest before playing"
 	// walk both go through here, so they can never fire overlapping requests for the same token.
-	// `total` is for a walk: the backend then fetches the pages after this one too (#536).
-	function loadMore(total?: number): Promise<void> {
-		inflight ??= fetchPage(total).finally(() => (inflight = null));
+	// Always follow actual continuation tokens, as the official account order does.
+	function loadMore(_total?: number): Promise<void> {
+		inflight ??= fetchPage().finally(() => (inflight = null));
 		return inflight;
 	}
 
-	async function fetchPage(total?: number) {
+	async function fetchPage() {
 		const token = pl?.continuation;
 		if (!token) return;
 		loadingMore = true;
 		moreError = false;
 		try {
-			const more = await api.getPlaylistMore(token, total);
+			const more = await api.getPlaylistMore(token);
 			if (pl?.continuation !== token) return; // stale (navigated or mutated mid-flight)
 			pl = {
 				...pl,
-				items: [...pl.items, ...more.items],
+				items: appendPlaylistPage(pl.items, more.items),
 				// An empty page would leave the window at the end with nothing to show: that's the end.
 				continuation: more.items.length ? more.continuation : undefined
 			};
@@ -1776,6 +1770,10 @@
 				</label>
 			{/each}
 		</RadioGroup.Root>
+		{#if !api.isLocalPlaylist(id)}
+			<button class="mt-1 flex w-full items-center gap-2 rounded-md border-t px-2 py-2 text-left text-sm hover:bg-accent/10"
+				onclick={restoreAccountOrder}>{t('sort.account_order')}</button>
+		{/if}
 	</div>
 {/if}
 

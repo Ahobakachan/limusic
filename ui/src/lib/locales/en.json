@@ -2071,6 +2071,7 @@
 		"follow_current": "Show current track"
 	},
 	"sort": {
+		"account_order": "Reload YouTube Music order",
 		"label": "Sort",
 		"default": "Default",
 		"newest": "Newest first",

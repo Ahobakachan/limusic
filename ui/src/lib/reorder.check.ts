@@ -123,3 +123,10 @@ for (let mask = 1; mask < 1 << repeated.length; mask++) {
 ok(planRestoreOrder([items[0],items[2],items[1],items[3]], items, new Set(['sv_a'])) === null, 'rollback refuses unrelated reorder');
 ok(planRestoreOrder(items.slice(1), items, new Set(['sv_a'])) === null, 'rollback refuses removal');
 console.log('ok: rollback checks');
+
+import { appendPlaylistPage } from './reorder.ts';
+const duplicates = appendPlaylistPage([song('same','x')],[song('same','y')]);
+ok(duplicates.length === 2, 'distinct duplicate occurrences preserved in server page order');
+let rejected = false;
+try { appendPlaylistPage([song('same','x')],[song('same','x')]); } catch { rejected = true; }
+ok(rejected, 'overlapping occurrence in stale continuation rejected');

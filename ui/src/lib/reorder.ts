@@ -136,3 +136,15 @@ export function planRestoreOrder<T extends { set_video_id?: string }>(
 	}
 	return working.every((r,i) => r.set_video_id === b[i]) ? moves : null;
 }
+
+/** One real continuation at a time. Repeated occurrence IDs indicate an overlapping/stale page,
+ * not duplicate songs (those get distinct setVideoIds). */
+export function appendPlaylistPage(before: SongItem[], next: SongItem[]): SongItem[] {
+	const seen = new Set(before.map(r => r.set_video_id).filter(Boolean));
+	for (const r of next) {
+		if (!r.set_video_id) continue;
+		if (seen.has(r.set_video_id)) throw new Error('Overlapping playlist continuation');
+		seen.add(r.set_video_id);
+	}
+	return [...before, ...next];
+}

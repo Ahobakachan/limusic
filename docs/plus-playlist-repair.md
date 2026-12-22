@@ -41,3 +41,8 @@ Private uploads can be mixed with catalog songs in playlists but are only playab
 - Owned/editable remote playlist rows with occurrence IDs now open an in-place replacement dialog, with editable search, catalog/video results, basic title/artist ranking, and explicit candidate confirmation. No automatic choice is made.
 - Read a complete manual account order; validate candidate metadata, add one new occurrence (including deliberate duplicates), verify the original rows are unchanged, move the new occurrence immediately before the old one, then verify before deleting the original by occurrence ID. Verify final order. If insertion or confirmation fails, keep the old occurrence and report that the new copy might remain. If removal was requested but confirmation fails, report uncertainty.
 - The dialog does not yet verify actual stream playback, support no-ID rows, upload local audio or bulk automatic replacements. Live signed-in smoke testing remains pending.
+
+## Account order fidelity follow-up
+- Remote playlist opening always fetches the account's current order (unless a deliberate local view sort is saved). Old plain-manual local overrides are ignored and previously loaded continuation pages are never spliced onto a new first page. Sort menu offers an explicit account-order reload (read-only).
+- Follow server-supplied continuation tokens one page at a time for the playlist display and write verification. Reject overlapping occurrence IDs while retaining repeated videos with distinct IDs. This may load very large playlists slower than speculative parallel pagination.
+- Live comparison against Aeri and YT Music on the affected account is still required.
