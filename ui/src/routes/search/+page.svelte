@@ -50,6 +50,7 @@
 		playback
 	} from '$lib/player.svelte';
 	import { asSong } from '$lib/browse';
+	import { mergeVideoResults } from '$lib/search-results';
 	import { appIcon } from '$lib/appicon.svelte';
 	import { thumb } from '$lib/thumb';
 	import { currentLocale, t } from '$lib/i18n.svelte';
@@ -63,8 +64,7 @@
 	// response gives a song row either its artist or its length, never both, so those rows land
 	// duration-less. The filtered endpoint returns "Artist • Album • 3:58" on every row.
 	let songs = $state<SongItem[]>([]);
-	// Videos have no unfiltered fallback: the mixed response's video rows are the ones YouTube
-	// already folded into `res.songs`, so an empty list here just hides the section and its chip.
+	// Keep video matches from both endpoints, even if the filtered endpoint returns none.
 	let videos = $state<SongItem[]>([]);
 	let searched = $state('');
 	let searching = $state(false);
@@ -107,9 +107,9 @@
 			if (latest !== q) return; // a newer search superseded this one
 			res = fresh;
 			songs = freshSongs;
-			videos = freshVideos;
+			videos = mergeVideoResults(freshVideos, fresh, asSong);
 			searched = q;
-			putCached(key, { res: fresh, songs: freshSongs, videos: freshVideos });
+			putCached(key, { res: fresh, songs: freshSongs, videos });
 		} catch (e) {
 			if (latest !== q) return;
 			if (!hit) error = String(e);
@@ -309,7 +309,7 @@
 	}
 
 	// --- Results ----------------------------------------------------------------------------------
-	const songRows = $derived(songs.length ? songs : (res?.songs ?? []).map(asSong));
+	const songRows = $derived(songs.length ? songs : (res?.songs ?? []).filter((item) => !item.isVideo).map(asSong));
 	const top = $derived(res?.top[0]);
 	// On "All", Songs shares the row with the top result, and five rows is about its height.
 	const songList = $derived(cat === 'songs' ? songRows : songRows.slice(0, 5));

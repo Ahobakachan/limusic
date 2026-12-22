@@ -171,6 +171,8 @@ export interface BrowseItem {
 	playCount?: string;
 	/** YouTube flags this track/album explicit. */
 	explicit?: boolean;
+	/** Song cards only: a video upload rather than the audio track. */
+	isVideo?: boolean;
 	/** Song cards only: one of the user's own uploads. Carried into the SongItem `asSong` builds,
 	 *  because that flag is what picks the login-only client chain when it plays. */
 	isUpload?: boolean;

@@ -641,7 +641,11 @@
 
 	// Page 1 and the header agree, so the rows `a` walked in past page 1 are still the list's.
 	const sameRows = (a: PlaylistPage, b: PlaylistPage) =>
-		a.subtitle === b.subtitle && b.items.every((t, i) => a.items[i]?.video_id === t.video_id);
+		a.subtitle === b.subtitle &&
+		(!!b.continuation || a.items.length === b.items.length) &&
+		b.items.every((t, i) =>
+			a.items[i]?.video_id === t.video_id && a.items[i]?.set_video_id === t.set_video_id
+		);
 
 	async function load(pid: string) {
 		// A sort YouTube keeps is read back off the response below; this store only holds the ones

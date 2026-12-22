@@ -481,7 +481,7 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
     // thumbnails array it reaches first, so a header with only a `straplineThumbnail` would hand
     // every row the artist avatar. Issue #160.
     let cover = header.and_then(|h| h.get("thumbnail")).and_then(last_thumbnail);
-    let items = playlist_rows(root, title.as_deref())
+    let items = playlist_rows(track_shelf(root).unwrap_or(root), title.as_deref())
         .map(|mut it| {
             if it.thumbnail.is_none() {
                 it.thumbnail = cover.clone();
@@ -566,22 +566,47 @@ fn playlist_rows<'a>(
     root: &'a Value,
     show: Option<&'a str>,
 ) -> impl Iterator<Item = SongItem> + 'a {
-    let tracks = find_all_shallow(root, "musicResponsiveListItemRenderer");
-    let episodes = find_all_shallow(root, "musicMultiRowListItemRenderer");
-    tracks.into_iter().filter_map(parse_list_item).chain(
-        episodes.into_iter().filter_map(parse_episode_item).map(move |mut it| {
-            if it.artists.is_empty() {
-                it.artists = show.unwrap_or_default().to_owned();
+    // Walk both renderer types together: separate passes would group episodes after tracks,
+    // breaking the order sent by YouTube. Never descend into embedded edit-menu copies.
+    fn walk<'a>(node: &'a Value, rows: &mut Vec<(&'a Value, bool)>) {
+        match node {
+            Value::Object(map) => {
+                if let Some(track) = map.get("musicResponsiveListItemRenderer") {
+                    rows.push((track, false));
+                } else if let Some(episode) = map.get("musicMultiRowListItemRenderer") {
+                    rows.push((episode, true));
+                } else {
+                    for child in map.values() {
+                        walk(child, rows);
+                    }
+                }
             }
-            it
-        }),
-    )
+            Value::Array(values) => {
+                for child in values {
+                    walk(child, rows);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut rows = Vec::new();
+    walk(root, &mut rows);
+    rows.into_iter().filter_map(move |(node, episode)| {
+        if !episode {
+            return parse_list_item(node);
+        }
+        let mut item = parse_episode_item(node)?;
+        if item.artists.is_empty() {
+            item.artists = show.unwrap_or_default().to_owned();
+        }
+        Some(item)
+    })
 }
 
 /// Parse a browse continuation response (more playlist tracks). context/08.
 pub fn parse_playlist_continuation(root: &Value) -> PlaylistContinuation {
     // ponytail: no header here, so episodes past the first page go without a show name.
-    let items = playlist_rows(root, None).collect();
+    let items = playlist_rows(track_shelf(root).unwrap_or(root), None).collect();
     // A continuation response is mostly shelf already; the sweep stays as the fallback for the
     // `…ShelfContinuation` shapes that carry no `…ShelfRenderer` node to scope to.
     PlaylistContinuation {
@@ -1932,7 +1957,12 @@ mod tests {
                     // "Suggestions" shelf — its token must never be treated as more tracks.
                     { "musicShelfRenderer": {
                         "title": { "runs": [{ "text": "Suggestions" }] },
-                        "contents": [],
+                        "contents": [{ "musicResponsiveListItemRenderer": {
+                            "playlistItemData": { "videoId": "not-in-playlist" },
+                            "flexColumns": [{ "musicResponsiveListItemFlexColumnRenderer": {
+                                "text": { "runs": [{ "text": "Suggested track" }] }
+                            } }]
+                        } }],
                         "continuations": [{ "nextContinuationData": { "continuation": "SUGGEST_TOKEN" } }]
                     } }
                 ] }
@@ -2663,6 +2693,18 @@ mod tests {
         assert!(first.thumbnail.as_deref().unwrap().contains("xOXghljqUGw"));
         // A continuation has no header, so no show name, but the rows still come through.
         assert_eq!(parse_playlist_continuation(&root).items.len(), 2);
+        // The two renderer kinds can be interleaved in a playlist.
+        let mut mixed = root.clone();
+        let contents = mixed["contents"]["musicShelfRenderer"]["contents"].as_array_mut().unwrap();
+        contents.insert(1, json!({ "musicResponsiveListItemRenderer": {
+            "playlistItemData": { "videoId": "song-between" },
+            "flexColumns": [{ "musicResponsiveListItemFlexColumnRenderer": {
+                "text": { "runs": [{ "text": "Song" }] }
+            } }]
+        } }));
+        let mixed = parse_playlist(&mixed);
+        let ids: Vec<_> = mixed.items.iter().map(|s| s.video_id.as_str()).collect();
+        assert_eq!(ids, ["xOXghljqUGw", "song-between", "LWEIDnrEl0A"]);
     }
 
     // A show opened as `VLPL…` has episode rows but no header; the `MPSP` page has one (#294).

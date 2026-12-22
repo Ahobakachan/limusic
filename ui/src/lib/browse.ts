@@ -28,6 +28,7 @@ export const asSong = (i: BrowseItem): SongItem => ({
 	play_count: i.playCount,
 	thumbnail: i.thumbnail,
 	explicit: i.explicit,
+	is_video: i.isVideo,
 	// Without this a card played from a shelf reaches the orchestrator as an ordinary track and
 	// gets the anonymous fallback chain, which can never stream an upload.
 	is_upload: i.isUpload
