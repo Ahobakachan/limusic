@@ -14,7 +14,8 @@
 	import * as api from '$lib/api';
 	import type { SongItem } from '$lib/api';
 	import { thumb } from '$lib/thumb';
-	import { displayTitle } from '$lib/displayTitle';
+	import { displayedSong } from '$lib/track-metadata.svelte';
+	import { useTrackArtwork } from '$lib/track-artwork.svelte';
 	import { SuggestedIcon } from '$lib/shuffleIcons';
 	import { lt } from '$lib/lt.svelte';
 	import { goto } from '$app/navigation';
@@ -30,6 +31,7 @@
 	import { keyOf } from '$lib/shortcuts';
 	import type { TrackSelection } from '$lib/selection.svelte';
 	import { Checkbox } from './ui/checkbox';
+	import { longPressSelect } from '$lib/long-press';
 
 	let {
 		song,
@@ -109,6 +111,8 @@
 		trailing?: Snippet;
 	} = $props();
 	const selectionDescriptionId = $props.id();
+	const display = $derived(displayedSong(song));
+	const artwork = useTrackArtwork(() => hideThumb ? undefined : song.video_id);
 	// Queue rows only: a play record keeps the flag, and History has no use for it. Described on
 	// the row, which is a button with its own label, so the mark's title alone is never read.
 	const suggestedMark = $derived(!!song.suggested && queueIndex !== undefined);
@@ -149,6 +153,19 @@
 
 	function select(range = false) {
 		if (selection && selectionKey !== undefined) selection.toggle(selectionKey, range);
+	}
+
+	// Capture the list and occurrence, not just the video ID (duplicate tracks select separately).
+	function armLongPress() {
+		const owner = selection;
+		const key = selectionKey;
+		if (!owner || key === undefined || owner.active) return;
+		return () => {
+			if (selection !== owner || selectionKey !== key || owner.active) return false;
+			owner.enter();
+			if (!owner.has(key)) owner.toggle(key);
+			return true;
+		};
 	}
 
 	function clickRow(e: MouseEvent) {
@@ -255,6 +272,7 @@
 	role="button"
 	tabindex="0"
 	data-ctx
+	use:longPressSelect={armLongPress}
 	onclick={clickRow}
 	onkeydown={onKey}
 	data-selection-key={selectionKey}
@@ -332,8 +350,8 @@
 				</span>
 			{/if}
 			{#if !hideThumb}
-				{#if song.thumbnail}
-					<img src={thumb(song.thumbnail, 96)} alt="" class="h-10 w-10 shrink-0 rounded-md object-cover" loading="lazy" />
+				{#if artwork.url || song.thumbnail}
+					<img src={artwork.url ?? thumb(song.thumbnail, 96)} alt="" class="h-10 w-10 shrink-0 rounded-md object-cover" loading="lazy" />
 				{:else}
 					<!-- An untagged file has no artwork of its own. The logo keeps the row aligned with
 					     its neighbours. -->
@@ -348,7 +366,7 @@
 		<div class="min-w-0 flex-1">
 			<div class="flex min-w-0 items-center gap-2">
 				<span title={song.title} class="min-w-0 truncate text-sm font-medium {active ? 'text-primary' : ''}">
-					{displayTitle(song.title)}
+					{display.title}
 				</span>
 				{#if song.queued_by}
 					<span
@@ -370,12 +388,12 @@
 						<span id={suggestedId} class="sr-only">{t('player.suggested')}</span>
 					</span>
 				{/if}
-				<ArtistLine runs={song.artist_runs} text={song.artists} />
+				<ArtistLine runs={display.runs} text={display.artists} searchArtist={display.searchArtist} />
 				{#if compact && duration}
 					<!-- No leading dot with nothing before it: a search row can come back artist-less
 					     (YouTube drops the name when the query is the artist), leaving the length alone
 					     on the line. -->
-					<span class="shrink-0">{song.artists.trim() ? '· ' : ''}{duration}</span>
+					<span class="shrink-0">{display.artists.trim() ? '· ' : ''}{duration}</span>
 				{/if}
 			</div>
 		</div>

@@ -7,6 +7,7 @@
 		runs,
 		text,
 		marquee = false,
+		searchArtist = false,
 		class: cls = ''
 	}: {
 		/** Per-run artist links; when empty the line renders as plain `text`. */
@@ -15,6 +16,8 @@
 		text: string;
 		/** Scroll the line instead of truncating it, when it doesn't fit (player bar only). */
 		marquee?: boolean;
+		/** Show an artist search link instead of pretending an unverified name has a channel ID. */
+		searchArtist?: boolean;
 		class?: string;
 	} = $props();
 
@@ -38,6 +41,12 @@
 				{run.text}
 			{/if}
 		{/each}
+	{:else if searchArtist && text.trim()}
+		<button class="cursor-pointer text-left hover:text-foreground hover:underline"
+			onclick={(e) => {
+				e.stopPropagation();
+				goto(`/search?${new URLSearchParams({ q: text, cat: 'artists' })}`);
+			}}>{text}</button>
 	{:else}
 		{text}
 	{/if}

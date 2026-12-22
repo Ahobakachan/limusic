@@ -59,6 +59,7 @@
 	import { listenbrainz } from '$lib/listenbrainz.svelte';
 	import { lt } from '$lib/lt.svelte';
 	import { t } from '$lib/i18n.svelte';
+	import { displayedSong, metadataEditor } from '$lib/track-metadata.svelte';
 	import { invalidateCachedPrefix } from '$lib/pagecache';
 
 	let {
@@ -103,6 +104,8 @@
 	} = $props();
 
 	// Already on the home grid: the menu offers the way out rather than a second copy.
+	const display = $derived(displayedSong(song));
+	const displayArtistId = $derived(display.runs?.find(r => r.id)?.id);
 	const isPick = $derived(personal.picks.some((p) => p.id === song.video_id));
 
 	let menuOpen = $state(false);
@@ -321,14 +324,18 @@
 				{inLib ? t('library.remove_from_library') : t('library.save_to_library')}
 			</button>
 		{/if}
-		{#if song.artist_id}
+		{#if displayArtistId || display.searchArtist}
 			<button
 				class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
-				onclick={(e) => run(e, () => goto(`/artist/${encodeURIComponent(song.artist_id!)}`))}
+				onclick={(e) => run(e, () => goto(displayArtistId ? `/artist/${encodeURIComponent(displayArtistId)}` : `/search?${new URLSearchParams({ q: display.artists, cat: 'artists' })}`))}
 			>
 				<HugeiconsIcon icon={UserListIcon} class="h-4 w-4" /> {t('player.go_to_artist')}
 			</button>
 		{/if}
+		<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+			onclick={(e) => run(e, () => { metadataEditor.song = song; })}>
+			<HugeiconsIcon icon={PencilEdit02Icon} class="h-4 w-4" /> {t('plus_metadata.edit')}
+		</button>
 		<!-- Not gated on `artist_id`: a row whose byline links nothing is exactly the case this
 		     exists for, and the name is a key in its own right. -->
 		{#if !isLocal && song.artists?.trim()}

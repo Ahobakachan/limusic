@@ -16,4 +16,17 @@
 - Live reproduction to verify: BIGWAVE METROPOLIS (full album as a video); compare exact playlist order using the same account and sort.
 
 ## Android CI blocker
-Run 51015609978 failed at checkDebugAarMetadata: around 30 dependencies require API 37 or newer. The API 36 fallback is incompatible. Earlier installation of platforms;android-37 failed even with channel 3. Investigate actual SDK package availability and compatible compileSdk/AGP; do not bypass AAR validation or blindly downgrade dependencies.
+Run 51015609978 failed at checkDebugAarMetadata: around 30 dependencies require API 37 or newer. The API 36 fallback is incompatible. Earlier installation of platforms;android-37 failed even with channel 3. The Android workflow now installs the correctly named `platforms;android-37.0` package and retains compileSdk 37. The SDK step passed in run 51026040022; APK compilation was still in progress when this was written. Do not bypass AAR validation or blindly downgrade dependencies.
+
+## External audio acquisition and library import (planned, not implemented)
+
+Use one import pipeline both for replacing an unavailable playlist entry and adding music that YT Music never had. The input may be a user-owned audio file/folder (bulk and drag/drop), a downloaded purchase/free release, or an authorized direct download URL supplied by the user. Source adapters must use permitted downloads, not automate obtaining unlicensed recordings. Keep local-only import available even when upload isn't possible.
+
+1. Stage files in a temporary location; for URL inputs require HTTPS, validate redirect destinations, reject local/private-network targets and non-audio content, enforce size/time limits, and never send YouTube cookies to an external source. Preserve the source file; clean partial downloads on cancel.
+2. Read tags, album art and audio duration; propose title/artist edits (without changing the original file) and match by title, artist, duration and version. Preview and confirm ambiguous or conflicting matches.
+3. Choose destination: local library, YT Music private Uploads, or an existing editable playlist. For replacement, retain the original occurrence and position in a repair journal. For regular import, optionally add multiple uploaded songs to a chosen playlist in the supplied order.
+4. For YT Music uploads, use the signed-in personal account with explicit confirmation; wait for a real playable upload ID and confirm it is available to that same account. Do not equate the upload acknowledgement with a playable track. Handle duplicates, asynchronous processing, account switch, cancellation, quota and failures.
+5. For playlist replacement, insert the verified candidate at the original ordinal position (check occurrence IDs and ordering); verify before removing the old entry, journal partial results. A failed transfer must never delete the original entry.
+6. For imports from Spotify, expose unresolved items as the same repair queue so a user can resolve gaps with a catalog match or an authorized audio file rather than restarting the entire import.
+
+Private uploads can be mixed with catalog songs in playlists but are only playable by the uploading account; they don't feed YouTube Music's recommendation system. See https://support.google.com/youtubemusic/answer/9716522 for official restrictions. The official web upload is a usable manual fallback, not proof that an unofficial native upload flow has been implemented.

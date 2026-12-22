@@ -43,6 +43,8 @@
 	import { thumb } from '$lib/thumb';
 	import { appearance } from '$lib/theme.svelte';
 	import ArtistLine from './ArtistLine.svelte';
+	import { displayedNow } from '$lib/track-metadata.svelte';
+	import { useTrackArtwork } from '$lib/track-artwork.svelte';
 	import M3SeekWave from './M3SeekWave.svelte';
 	import Marquee from './Marquee.svelte';
 	import SpeedPicker from './SpeedPicker.svelte';
@@ -120,6 +122,8 @@
 		const cur = playback.queue.items[playback.queue.currentIndex];
 		return cur?.video_id === playback.now?.videoId ? cur : null;
 	});
+	const display = $derived(displayedNow(playback.now, currentSong));
+	const artwork = useTrackArtwork(() => playback.now?.videoId);
 
 	// The title links to the song's album (there is no per-song page). Local files carry no
 	// album_id, so their title stays plain text.
@@ -186,10 +190,10 @@
 	     that's playing (not the buttons beside them — those keep their own meaning). -->
 	<div class="flex min-w-0 flex-1 items-center gap-3" data-ctx>
 		{#key playback.now?.videoId}
-			{#if playback.now?.thumbnail}
+			{#if artwork.url || playback.now?.thumbnail}
 				<img
 					data-player-art
-					src={thumb(playback.now.thumbnail, 120)}
+					src={artwork.url ?? thumb(playback.now?.thumbnail, 120)}
 					alt=""
 					style="max-width:none"
 					class="h-12 w-12 shrink-0 rounded-lg object-cover"
@@ -208,7 +212,7 @@
 			<div class="flex items-center gap-1.5">
 				{#snippet title()}
 					<Marquee
-						text={playback.now?.title ?? t('player.not_playing')}
+						text={display?.title ?? t('player.not_playing')}
 						class="text-sm font-medium"
 					/>
 				{/snippet}
@@ -246,8 +250,9 @@
 				{/if}
 			</div>
 			<ArtistLine
-				runs={playback.now?.artistRuns}
-				text={playback.now?.artists ?? ''}
+				runs={display?.runs}
+				text={display?.artists ?? ''}
+				searchArtist={display?.searchArtist}
 				marquee
 				class="block max-w-full text-xs text-muted-foreground"
 			/>

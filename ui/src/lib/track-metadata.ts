@@ -1,0 +1,73 @@
+import type { ArtistRun, BrowseItem, SongItem, NowPlaying } from './api';
+import { displayTitle } from './displayTitle.ts';
+
+export interface TrackOverride {
+	title: string;
+	artists: string;
+	artistId?: string;
+}
+export interface DisplayTrack {
+	title: string;
+	artists: string;
+	runs?: ArtistRun[];
+	/** When the name has no verified channel, offer search rather than a false link. */
+	searchArtist: boolean;
+	inferred: boolean;
+}
+type Source = Pick<SongItem, 'title' | 'artists' | 'artist_runs' | 'artist_id' | 'is_video' | 'is_upload' | 'album'>;
+
+const nameKey = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+export const isChannelId = (id: string) => /^UC[A-Za-z0-9_-]{22}$/.test(id);
+
+export function displayTrack(source: Source, override?: TrackOverride): DisplayTrack {
+	const originalArtist = source.artists ?? '';
+	const originalRuns = source.artist_runs?.length ? source.artist_runs :
+		source.artist_id && originalArtist ? [{ text: originalArtist, id: source.artist_id }] : undefined;
+	if (override) {
+		const runs = override.artistId ? [{ text: override.artists, id: override.artistId }] :
+			nameKey(override.artists) === nameKey(originalArtist) ? originalRuns : undefined;
+		return {
+			title: override.title, artists: override.artists, runs,
+			searchArtist: !!override.artists && !runs?.some(r => r.id), inferred: false
+		};
+	}
+	const title = displayTitle(source.title);
+	// A spaced dash is a common uploader convention. Require exactly one separator,
+	// and never silently reassign a properly tagged album or an uploaded file's artist.
+	const parts = title.split(/\s+[-–—]\s+/);
+	const [artist, track] = parts.map(p => p.trim());
+	if (parts.length === 2 && artist && track) {
+		if (nameKey(artist) === nameKey(originalArtist)) {
+			return { title: track, artists: originalArtist, runs: originalRuns,
+				searchArtist: !originalRuns?.some(r => r.id), inferred: false };
+		}
+		if (!source.album && ((source.is_video && !source.is_upload) ||
+			(source.is_upload && !originalArtist.trim()))) {
+			return { title: track, artists: artist, searchArtist: true, inferred: true };
+		}
+	}
+	return { title, artists: originalArtist, runs: originalRuns,
+		searchArtist: !!originalArtist.trim() && !originalRuns?.some(r => r.id), inferred: false };
+}
+
+/** The queue row may know upload/album status that the player event lacks. Only use matching rows. */
+export function nowTrackSource(now: NowPlaying, row?: SongItem | null): Source & { video_id: string } {
+	const match = row?.video_id === now.videoId ? row : undefined;
+	return {
+		video_id: now.videoId, title: now.title, artists: now.artists,
+		artist_runs: now.artistRuns ?? match?.artist_runs,
+		artist_id: now.artistId ?? match?.artist_id,
+		is_video: now.isVideo ?? match?.is_video, is_upload: match?.is_upload,
+		album: now.album ?? match?.album ?? undefined
+	};
+}
+
+/** Only an actual artist result with a real channel ID can be bound manually. */
+export function matchingArtists(items: BrowseItem[]): BrowseItem[] {
+	const seen = new Set<string>();
+	return items.filter(item => {
+		if (item.kind !== 'artist' || !isChannelId(item.id) || seen.has(item.id)) return false;
+		seen.add(item.id);
+		return true;
+	});
+}
