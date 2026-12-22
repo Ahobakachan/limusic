@@ -49,6 +49,8 @@
 	import { t } from '$lib/i18n.svelte';
 	import { isMissingThumb, thumb } from '$lib/thumb';
 	import ArtistLine from './ArtistLine.svelte';
+	import { displayedNow } from '$lib/track-metadata.svelte';
+	import { useTrackArtwork } from '$lib/track-artwork.svelte';
 	import QueueList from './QueueList.svelte';
 	import LyricsView from './LyricsView.svelte';
 	import TrackMenu from './TrackMenu.svelte';
@@ -128,14 +130,16 @@
 	// size a broken-image glyph *is* the page. So step down until one loads: crisp, then the size
 	// proven everywhere else in the app, then the 120 the player bar is already showing for this
 	// very track, and only then a music note.
+	const artwork = useTrackArtwork(() => playback.now?.videoId);
 	let attempt = $state(0);
 	let bgFailed = $state(false);
 	$effect(() => {
 		playback.now?.thumbnail; // re-arm on every track change
+		artwork.url; // re-arm when a local image arrives
 		attempt = 0;
 		bgFailed = false;
 	});
-	const srcs = $derived([720, 400, 120].map((px) => thumb(playback.now?.thumbnail, px)));
+	const srcs = $derived([720, 400, 120].map((px) => artwork.url ?? thumb(playback.now?.thumbnail, px)));
 	const src = $derived(srcs[attempt]);
 	const imgFailed = () => attempt++;
 
@@ -184,6 +188,7 @@
 		const cur = playback.queue.items[playback.queue.currentIndex];
 		return cur?.video_id === playback.now?.videoId ? cur : null;
 	});
+	const display = $derived(displayedNow(playback.now, currentSong));
 	const local = $derived(!!playback.now && api.isLocalId(playback.now.videoId));
 	const albumId = $derived(!local ? currentSong?.album_id : undefined);
 	const album = $derived(playback.now?.album ?? currentSong?.album);
@@ -599,7 +604,7 @@
 								<h1
 									class="font-heading leading-[1.15] font-bold tracking-tight [overflow-wrap:anywhere]"
 									style="font-size:clamp(1.25rem, var(--side) * 0.06, 2rem)"
-									title={playback.now?.title}
+									title={display?.title}
 								>
 									{#if albumId}
 										<!-- There is no page per song, so the title goes to its album. Local
@@ -612,18 +617,19 @@
 											class="group block max-w-full cursor-pointer text-left"
 										>
 											<span class="line-clamp-2 decoration-2 underline-offset-4 group-hover:underline">
-												{playback.now?.title}
+												{display?.title}
 											</span>
 										</button>
 									{:else}
-										<span class="line-clamp-2">{playback.now?.title ?? t('player.not_playing')}</span>
+										<span class="line-clamp-2">{display?.title ?? t('player.not_playing')}</span>
 									{/if}
 								</h1>
 								<!-- Artists, then the album and its year (#664, `playerAlbum`), as theater shows them. -->
 								<p class="mt-0.5 flex min-w-0 items-baseline gap-2 text-base">
 									<ArtistLine
-										runs={playback.now?.artistRuns}
-										text={playback.now?.artists ?? ''}
+										runs={display?.runs}
+										text={display?.artists ?? ''}
+										searchArtist={display?.searchArtist}
 										class="text-muted-foreground"
 									/>
 									{#if album && appearance.playerAlbum}

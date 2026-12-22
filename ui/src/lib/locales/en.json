@@ -1,4 +1,21 @@
 {
+	"plus_metadata": {
+		"use_original": "Use original",
+		"cover": "Cover artwork",
+		"reset_cover": "Remove custom cover",
+		"cover_saved": "Cover change saved on this device.",
+		"cover_hint": "JPEG, PNG or WebP. Cropped to square and saved immediately on this device.",
+		"edit": "Edit track metadata",
+		"local_only": "Changes affect display on this device only. YouTube metadata and audio files are unchanged.",
+		"title": "Track title",
+		"artist": "Artist",
+		"find_artist": "Find artist on YouTube Music",
+		"linked": "Artist page linked",
+		"unlinked": "No channel linked; clicking the name opens artist search.",
+		"no_matches": "No artist pages found. Try a different name.",
+		"original": "Original metadata",
+		"reset": "Reset to automatic"
+	},
 	"karaoke": {
 		"consent": {
 			"source": "Downloaded from GitHub (TRvlvr/model_repo), the model's official source.",

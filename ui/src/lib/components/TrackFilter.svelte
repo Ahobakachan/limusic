@@ -7,6 +7,7 @@
 -->
 <script module lang="ts">
 	import type { SongItem } from '$lib/api';
+	import { displayedSong } from '$lib/track-metadata.svelte';
 
 	/** Substring match over title, artist and album. Empty query returns the list untouched. */
 	export function filterTracks<T extends SongItem>(items: T[], query: string): T[] {
@@ -16,7 +17,9 @@
 			(t) =>
 				t.title?.toLowerCase().includes(q) ||
 				t.artists?.toLowerCase().includes(q) ||
-				t.album?.toLowerCase().includes(q)
+				t.album?.toLowerCase().includes(q) ||
+				displayedSong(t).title.toLowerCase().includes(q) ||
+				displayedSong(t).artists.toLowerCase().includes(q)
 		);
 	}
 </script>

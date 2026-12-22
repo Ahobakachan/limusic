@@ -79,6 +79,8 @@
 	import LiveBadge from './LiveBadge.svelte';
 	import { keyOf, typing } from '$lib/shortcuts';
 	import ArtistLine from './ArtistLine.svelte';
+	import { displayedNow } from '$lib/track-metadata.svelte';
+	import { useTrackArtwork } from '$lib/track-artwork.svelte';
 	import LyricsView from './LyricsView.svelte';
 	import M3SeekWave from './M3SeekWave.svelte';
 	import QueueList from './QueueList.svelte';
@@ -192,12 +194,14 @@
 
 	// Same stepped-down artwork as the now-playing view: Google's CDN doesn't serve every rewritten
 	// size for every image, and at this size a broken glyph is the whole screen.
+	const artwork = useTrackArtwork(() => playback.now?.videoId);
 	let attempt = $state(0);
 	$effect(() => {
 		playback.now?.thumbnail; // re-arm on every track change
+		artwork.url; // re-arm when a local image arrives
 		attempt = 0;
 	});
-	const srcs = $derived([720, 400, 120].map((px) => thumb(playback.now?.thumbnail, px)));
+	const srcs = $derived([720, 400, 120].map((px) => artwork.url ?? thumb(playback.now?.thumbnail, px)));
 	const src = $derived(srcs[attempt]);
 
 	// The cover's colour and its baked wash (`artroom.svelte.ts`, shared with the player view).
@@ -234,6 +238,7 @@
 		const cur = playback.queue.items[playback.queue.currentIndex];
 		return cur?.video_id === playback.now?.videoId ? cur : null;
 	});
+	const display = $derived(displayedNow(playback.now, currentSong));
 	const album = $derived(playback.now?.album ?? currentSong?.album);
 	const albumId = $derived(!local ? currentSong?.album_id : undefined);
 	const year = $derived(currentSong?.year);
@@ -655,9 +660,9 @@
 								style="font-size:clamp(1.5rem, var(--side) * {columns ? 0.065 : 0.07}, {columns
 									? '2.25rem'
 									: '3rem'})"
-								title={playback.now?.title}
+								title={display?.title}
 							>
-								{playback.now?.title ?? t('player.not_playing')}
+								{display?.title ?? t('player.not_playing')}
 							</h1>
 							<p
 								class="mt-2 flex min-w-0 items-baseline gap-2 {columns
@@ -665,8 +670,9 @@
 									: 'justify-center text-lg'}"
 							>
 								<ArtistLine
-									runs={playback.now?.artistRuns}
-									text={playback.now?.artists ?? ''}
+									runs={display?.runs}
+									text={display?.artists ?? ''}
+									searchArtist={display?.searchArtist}
 									class="text-foreground/75"
 								/>
 								{#if album}

@@ -39,6 +39,8 @@
 	import CommentsPanel from '$lib/components/CommentsPanel.svelte';
 	import AddToPlaylist from '$lib/components/AddToPlaylist.svelte';
 	import NewPlaylistDialog from '$lib/components/NewPlaylistDialog.svelte';
+	import TrackMetadataDialog from '$lib/components/TrackMetadataDialog.svelte';
+	import { metadataEditor } from '$lib/track-metadata.svelte';
 	import SettingsDialog from '$lib/components/SettingsDialog.svelte';
 	import TempoPitchDialog from '$lib/components/TempoPitchDialog.svelte';
 	import ShareDialog from '$lib/components/ShareDialog.svelte';
@@ -416,6 +418,9 @@
 	<KeyboardShortcuts />
 	<AddToPlaylist />
 	<NewPlaylistDialog />
+	{#if metadataEditor.song}
+		{#key metadataEditor.song.video_id}<TrackMetadataDialog song={metadataEditor.song} />{/key}
+	{/if}
 	<ShareDialog />
 	<SettingsDialog />
 	<TempoPitchDialog bind:open={ui.tempoPitchOpen} />

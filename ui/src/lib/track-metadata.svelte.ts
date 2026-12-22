@@ -1,0 +1,36 @@
+// Device-local display overrides. Never replace the raw SongItem, its IDs, scrobble data,
+// source file tags, or YouTube metadata.
+import { browser } from '$app/environment';
+import type { SongItem, NowPlaying } from './api';
+import { displayTrack, isChannelId, nowTrackSource, type TrackOverride } from './track-metadata';
+
+const KEY = 'limusic-plus:track-metadata:v1';
+function load(): Record<string, TrackOverride> {
+	if (!browser) return {};
+	try {
+		const data: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+		if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+		return Object.fromEntries(Object.entries(data).filter(([, value]) =>
+			value && typeof value.title === 'string' && typeof value.artists === 'string' &&
+			(value.artistId === undefined || (typeof value.artistId === 'string' && isChannelId(value.artistId)))));
+	} catch { return {}; }
+}
+let overrides = $state<Record<string, TrackOverride>>(load());
+export const metadataEditor = $state<{ song: SongItem | null }>({ song: null });
+export function trackOverride(id: string): TrackOverride | undefined {
+	return Object.hasOwn(overrides, id) ? overrides[id] : undefined;
+}
+export function displayedSong(song: SongItem) {
+	return displayTrack(song, trackOverride(song.video_id));
+}
+export function displayedNow(now: NowPlaying | null | undefined, row?: SongItem | null) {
+	return now ? displayTrack(nowTrackSource(now, row), trackOverride(now.videoId)) : undefined;
+}
+export function saveOverride(id: string, value?: TrackOverride) {
+	const next = { ...$state.snapshot(overrides) };
+	if (value) next[id] = value;
+	else delete next[id];
+	// Persist before updating the view. A quota or disk error stays visible to the editor.
+	localStorage.setItem(KEY, JSON.stringify(next));
+	overrides = next;
+}
