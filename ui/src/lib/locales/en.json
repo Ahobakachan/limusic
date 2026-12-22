@@ -1,5 +1,16 @@
 {
 	"plus_repair": {
+		"choose": "Select the replacement recording",
+		"search": "Search",
+		"replace": "Replace in playlist",
+		"no_results": "No alternatives found. Try another query.",
+		"safe_replace": "The new track is added and its position verified before removing the original.",
+		"candidate_failed": "The new occurrence could not be verified.",
+		"replaced": "Track replaced in its original position.",
+		"replace_failed": "Replacement not confirmed. {error}",
+		"added_not_replaced": "Could not finish replacement. The new copy may remain; original was not intentionally removed. {error}",
+		"verify_failed": "Removal was requested, but the final order could not be verified. {error}",
+
 		"unavailable": "Unavailable",
 		"find": "Find replacement"
 	},

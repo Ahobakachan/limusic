@@ -69,6 +69,7 @@
 		triggerClass = '',
 		onAdd,
 		onRemove,
+		onReplace,
 		removeLabel = t('player.remove_from_playlist'),
 		playlistId,
 		queueIndex,
@@ -82,6 +83,7 @@
 		onAdd?: () => void;
 		/** Adds a remove menu item (label via `removeLabel`). */
 		onRemove?: () => void;
+		onReplace?: () => void;
 		removeLabel?: string;
 		/**
 		 * The playlist this row is *playing from* (the queue's `sourceId`), which gets the row its
@@ -261,7 +263,7 @@
 	>
 		{#if !isLocal}
 			<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
-				onclick={(e) => run(e, () => { void goto(replacementSearchUrl(display)); })}>
+				onclick={(e) => run(e, () => { if (onReplace) onReplace(); else void goto(replacementSearchUrl(display)); })}>
 				<HugeiconsIcon icon={Search01Icon} class="h-4 w-4" /> {t('plus_repair.find')}
 			</button>
 		{/if}

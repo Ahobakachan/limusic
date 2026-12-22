@@ -34,6 +34,8 @@
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import LimusicLoader from '$lib/components/LimusicLoader.svelte';
 	import TrackRow from '$lib/components/TrackRow.svelte';
+	import PlaylistReplacementDialog from '$lib/components/PlaylistReplacementDialog.svelte';
+	import { addedReplacement } from '$lib/playlist-repair';
 	import TrackColumns, { chosen, loadMyPlays, myPlays } from '$lib/components/TrackColumns.svelte';
 	import { availableColumns, fitColumns } from '$lib/trackcolumns';
 	import TrackSelectionBar from '$lib/components/TrackSelectionBar.svelte';
@@ -309,6 +311,61 @@
 		}
 	}
 
+	let replacementTarget = $state.raw<SongItem | null>(null);
+	async function replaceTrack(candidate: SongItem) {
+		const target = replacementTarget;
+		if (!target?.set_video_id || !pl || !editable || moving || preparingMove || api.isLocalPlaylist(id)) return;
+		const pid = id, epoch = auth.epoch;
+		const current = () => pid === id && epoch === auth.epoch;
+		moving = true;
+		moveFailure = '';
+		let added = false;
+		let removed = false;
+		try {
+			const initial = await readMovePage(pid, epoch);
+			const original = initial.items.find(r => r.set_video_id === target.set_video_id && r.video_id === target.video_id);
+			const ids = initial.items.map(r => r.set_video_id);
+			if (!original || ids.some(v => !v) || new Set(ids).size !== ids.length || candidate.video_id === target.video_id)
+				throw new Error(t('selection.move_stale'));
+			// Check the catalog candidate before inserting, then identify the newly added occurrence
+			// even if the playlist already contains another copy of that video.
+			const details = await api.song(candidate.video_id);
+			if (!current() || details.video_id !== candidate.video_id || details.unavailable) throw new Error(t('plus_repair.candidate_failed'));
+			added = true; // the request might reach YouTube even if its response is lost
+			if (!await api.addToPlaylist(pid, candidate.video_id, true)) throw new Error(t('plus_repair.candidate_failed'));
+			let fresh = await readMovePage(pid, epoch);
+			let row = addedReplacement(initial.items, fresh.items, candidate.video_id);
+			if (!row) {
+				await new Promise(resolve => setTimeout(resolve,750));
+				fresh = await readMovePage(pid, epoch);
+				row = addedReplacement(initial.items, fresh.items, candidate.video_id);
+			}
+			if (!row?.set_video_id) throw new Error(t('plus_repair.candidate_failed'));
+			const insert = { id: row.set_video_id, before: target.set_video_id };
+			const expectedInserted = applyPlaylistMove(fresh.items, insert);
+			if (expectedInserted !== fresh.items) {
+				await api.moveInPlaylist(pid, insert.id, insert.before);
+				fresh = await verifyStep(pid, epoch, expectedInserted);
+			}
+			if (!current()) throw new Error(t('selection.move_invalid'));
+			// The original is removed only after the new row is confirmed directly before it.
+			const expectedFinal = fresh.items.filter(r => r.set_video_id !== target.set_video_id);
+			removed = true; // report ambiguous writes honestly, even if the request throws
+			await api.removeFromPlaylist(pid, target.video_id, target.set_video_id);
+			fresh = await verifyStep(pid, epoch, expectedFinal);
+			showSavedMove(pid, fresh);
+			replacementTarget = null;
+			toast.success(t('plus_repair.replaced'));
+		} catch (e) {
+			invalidateCachedPrefix(`playlist:${pid}`);
+			if (!current()) return;
+			moveFailure = t(removed ? 'plus_repair.verify_failed' : added ? 'plus_repair.added_not_replaced' : 'plus_repair.replace_failed', {error:String(e)});
+			replacementTarget = null;
+			try { showSavedMove(pid, await readMovePage(pid,epoch)); } catch { if (current()) await load(pid); }
+			toast.error(moveFailure);
+		} finally { moving = false; }
+	}
+
 	async function prepareGroupMove() {
 		if (preparingMove || moving) return;
 		preparingMove = true;
@@ -337,6 +394,7 @@
 		clearDrag();
 		movePosition = 1;
 		moveFailure = '';
+		replacementTarget = null;
 	});
 	// A random song's cover, the hero backdrop when the playlist has no cover of its own.
 	let bgImage = $state<string | null>(null);
@@ -1617,6 +1675,7 @@
 										song={item}
 										{selection}
 										selectionKey={selection.visibleKeys[n]}
+										onReplace={editable && !api.isLocalPlaylist(id) && item.set_video_id ? () => { if (!moving && !preparingMove) replacementTarget = item; } : undefined}
 										reorderable={rowDraggable(n)}
 										externalGesture={true}
 										index={n}
@@ -1877,4 +1936,10 @@
 			</AlertDialog.Footer>
 		</AlertDialog.Content>
 	</AlertDialog.Root>
+{/if}
+
+{#if replacementTarget}
+	{#key replacementTarget.set_video_id}
+		<PlaylistReplacementDialog original={replacementTarget} onClose={() => replacementTarget = null} replace={replaceTrack} busy={moving} />
+	{/key}
 {/if}

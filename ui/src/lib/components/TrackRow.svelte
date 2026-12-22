@@ -47,6 +47,7 @@
 		onplay,
 		onAdd,
 		onRemove,
+		onReplace,
 		removeLabel = t('player.remove_from_playlist'),
 		playlistId,
 		queueIndex,
@@ -95,6 +96,7 @@
 		onAdd?: () => void;
 		/** Adds a remove menu item (label via `removeLabel`). */
 		onRemove?: () => void;
+		onReplace?: () => void;
 		removeLabel?: string;
 		/** The playlist this row is playing from — adds "Remove from this playlist" to its menu. */
 		playlistId?: string | null;
@@ -182,7 +184,7 @@
 			select(e.shiftKey);
 			return;
 		}
-		if (song.unavailable) { void goto(replacementSearchUrl(display)); return; }
+		if (song.unavailable) { if (onReplace) onReplace(); else void goto(replacementSearchUrl(display)); return; }
 		if (togglesPause) return togglePause();
 		onplay();
 	}
@@ -229,7 +231,7 @@
 		}
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			if (song.unavailable) void goto(replacementSearchUrl(display));
+			if (song.unavailable) { if (onReplace) onReplace(); else void goto(replacementSearchUrl(display)); }
 			else if (togglesPause) togglePause();
 			else onplay();
 		}
@@ -563,6 +565,7 @@
 			{song}
 			onAdd={song.unavailable ? undefined : rowAdd}
 			{onRemove}
+			{onReplace}
 			{removeLabel}
 			{playlistId}
 			{queueIndex}
