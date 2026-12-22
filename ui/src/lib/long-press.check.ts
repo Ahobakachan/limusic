@@ -1,0 +1,40 @@
+import { longPressGesture, LONG_PRESS_MS, LONG_PRESS_SLOP } from './long-press.ts';
+function ok(value: boolean, message: string) { if (!value) throw new Error(message); }
+let timer: (() => void) | undefined;
+const gesture = longPressGesture((callback, delay) => {
+	ok(delay === LONG_PRESS_MS, 'correct long press threshold');
+	timer = callback;
+	return () => { timer = undefined; };
+});
+const point = { pointerId: 1, clientX: 10, clientY: 10 };
+let selected = 0;
+const activate = () => { selected++; return true; };
+function expire() { const callback = timer; timer = undefined; callback?.(); }
+gesture.start(point, activate);
+gesture.end(1);
+expire();
+ok(selected === 0 && !gesture.consumeClick(1), 'short click plays as usual');
+gesture.start(point, activate);
+gesture.move({ ...point, clientX: 10 + LONG_PRESS_SLOP + 1 });
+expire();
+ok(selected === 0 && !gesture.consumeClick(1), 'drag cancels hold');
+gesture.start(point, activate);
+gesture.move({ ...point, clientX: 11 });
+gesture.end(2);
+expire();
+gesture.end(1);
+ok(selected === 1, 'tiny movement and unrelated pointer do not cancel hold');
+ok(!gesture.consumeClick(0), 'keyboard click is not swallowed');
+ok(gesture.consumeClick(1) && !gesture.consumeClick(1), 'release click swallowed once');
+gesture.start(point, activate);
+expire();
+gesture.start(point);
+ok(!gesture.consumeClick(1), 'new press resets release suppression');
+gesture.start(point, () => false);
+expire();
+ok(!gesture.consumeClick(1), 'a stale row must not swallow a click');
+gesture.start(point, activate);
+gesture.cancel();
+expire();
+ok(selected === 2, 'scroll/blur/leave/unmount cancellation clears timer');
+console.log('ok');

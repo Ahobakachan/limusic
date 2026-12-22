@@ -6,6 +6,7 @@ Source audit: Aeri local README and implementation (GPLv3); Limusic local README
 - Gapless playback, crossfade, volume normalization, speed and pitch, lyrics, karaoke, scrobbling, Discord, radio/automix, playlists, comments, mini player, Listen Together.
 - Spotify transfer (including update of imported playlist), local music, account switching, remote control/handoff with Limusic Android.
 - Plus changes in the preceding branches: multiselect, stable group move/exact position, edge scrolling, title-label cleanup, video search fallback and playlist parsing fixes.
+- Hold the left mouse button on a selectable track row for 450 ms to enter multiselect and select the occurrence; short clicks still play. Dragging, scrolling or leaving the row cancels an unfinished hold; the release click cannot deselect the held track.
 
 ## Metadata milestone (this patch)
 - In track rows and main player surfaces, keep `Artist - Title` in separate fields when the artist repeats or when an untagged/third-party video suggests this form. Preserve tagged releases, meaningful qualifiers and ambiguous multiple-dash titles.

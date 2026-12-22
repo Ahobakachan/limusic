@@ -31,6 +31,7 @@
 	import { keyOf } from '$lib/shortcuts';
 	import type { TrackSelection } from '$lib/selection.svelte';
 	import { Checkbox } from './ui/checkbox';
+	import { longPressSelect } from '$lib/long-press';
 
 	let {
 		song,
@@ -154,6 +155,19 @@
 		if (selection && selectionKey !== undefined) selection.toggle(selectionKey, range);
 	}
 
+	// Capture the list and occurrence, not just the video ID (duplicate tracks select separately).
+	function armLongPress() {
+		const owner = selection;
+		const key = selectionKey;
+		if (!owner || key === undefined || owner.active) return;
+		return () => {
+			if (selection !== owner || selectionKey !== key || owner.active) return false;
+			owner.enter();
+			if (!owner.has(key)) owner.toggle(key);
+			return true;
+		};
+	}
+
 	function clickRow(e: MouseEvent) {
 		// In select mode the row selects; Enter (onKey) is what still plays it.
 		if (selectable) {
@@ -258,6 +272,7 @@
 	role="button"
 	tabindex="0"
 	data-ctx
+	use:longPressSelect={armLongPress}
 	onclick={clickRow}
 	onkeydown={onKey}
 	data-selection-key={selectionKey}
