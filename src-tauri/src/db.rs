@@ -1513,6 +1513,19 @@ impl Db {
         before: Option<i64>,
         now: i64,
     ) -> rusqlite::Result<()> {
+        self.move_local_playlist_tracks(id, &[(row, before)], now)
+    }
+
+    /// Apply the whole group to the current order in one SQLite transaction.
+    pub fn move_local_playlist_tracks(
+        &self,
+        id: i64,
+        moves: &[(i64, Option<i64>)],
+        now: i64,
+    ) -> rusqlite::Result<()> {
+        if moves.is_empty() {
+            return Ok(());
+        }
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
         let mut ids = {
@@ -1523,22 +1536,24 @@ impl Db {
             rows.collect::<rusqlite::Result<Vec<i64>>>()?
         };
 
-        let idx = match ids.iter().position(|&x| x == row) {
-            Some(i) => i,
-            None => return Err(rusqlite::Error::QueryReturnedNoRows),
-        };
-        ids.remove(idx);
+        for &(row, before) in moves {
+            let idx = match ids.iter().position(|&x| x == row) {
+                Some(i) => i,
+                None => return Err(rusqlite::Error::QueryReturnedNoRows),
+            };
+            ids.remove(idx);
 
-        match before {
-            Some(b) => {
-                let target_idx = match ids.iter().position(|&x| x == b) {
-                    Some(i) => i,
-                    None => return Err(rusqlite::Error::QueryReturnedNoRows),
-                };
-                ids.insert(target_idx, row);
-            }
-            None => {
-                ids.push(row);
+            match before {
+                Some(b) => {
+                    let target_idx = match ids.iter().position(|&x| x == b) {
+                        Some(i) => i,
+                        None => return Err(rusqlite::Error::QueryReturnedNoRows),
+                    };
+                    ids.insert(target_idx, row);
+                }
+                None => {
+                    ids.push(row);
+                }
             }
         }
 
@@ -2267,7 +2282,7 @@ mod tests {
         let rows = d.local_playlist_tracks(a);
         assert_eq!(rows.len(), 3);
         let id1 = rows[0].0;
-        let _id2 = rows[1].0;
+        let id2 = rows[1].0;
         let id3 = rows[2].0;
         assert_eq!(
             rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
@@ -2290,6 +2305,14 @@ mod tests {
             rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
             vec![song("t1").1, song("t2").1, song("t3").1]
         );
+
+        // Group moves use one transaction, preserving the requested order.
+        d.move_local_playlist_tracks(a, &[(id2, Some(id1)), (id3, Some(id2))], 23).unwrap();
+        let order = || d.local_playlist_tracks(a).iter().map(|r| r.0).collect::<Vec<_>>();
+        assert_eq!(order(), vec![id3, id2, id1]);
+        // A bad occurrence rejects the whole transaction, not just the last move.
+        assert!(d.move_local_playlist_tracks(a, &[(id3, None), (i64::MAX, None)], 24).is_err());
+        assert_eq!(order(), vec![id3, id2, id1]);
     }
 
     #[test]

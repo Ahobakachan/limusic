@@ -49,3 +49,51 @@ ok(canDropAt(1, itemsMissing, false) === false, 'cannot drop in front of row wit
 ok(canDropAt(2, itemsMissing, false) === true, 'can drop after row without set_video_id');
 
 console.log('ok');
+
+// Exhaust every nonempty selection and every original boundary across a six-row
+// playlist, including repeated video IDs. Replaying the exact backend commands must
+// produce the same order as the independently constructed stable block.
+import { planGroupMove, groupPositionBoundary, canDropGroupAt } from './reorder.ts';
+const repeated = Array.from({ length: 6 }, (_, i) => song(i % 2 ? 'same' : 'other', String(i)));
+let cases = 0;
+for (let mask = 1; mask < 1 << repeated.length; mask++) {
+	const selected = new Set(repeated.filter((_, i) => mask & (1 << i)).map((r) => r.set_video_id!));
+	for (let boundary = 0; boundary <= repeated.length; boundary++) {
+		const plan = planGroupMove(repeated, selected, boundary);
+		ok(!!plan, 'valid group plan');
+		const working = [...repeated];
+		for (const { id, before } of plan!.moves) {
+			const from = working.findIndex((r) => r.set_video_id === id);
+			ok(from >= 0, 'move source exists');
+			const [row] = working.splice(from, 1);
+			const at = before === null ? working.length : working.findIndex((r) => r.set_video_id === before);
+			ok(at >= 0, 'move target exists');
+			working.splice(at, 0, row);
+		}
+		const group = repeated.filter((r) => selected.has(r.set_video_id!));
+		const rest = repeated.filter((r) => !selected.has(r.set_video_id!));
+		const at = repeated.slice(0, boundary).filter((r) => !selected.has(r.set_video_id!)).length;
+		const expected = [...rest.slice(0, at), ...group, ...rest.slice(at)];
+		ok(working.every((r, i) => r === expected[i]), 'commands match expected order');
+		ok(plan!.items.every((r, i) => r === expected[i]), 'preview matches expected order');
+		cases++;
+	}
+	for (let pos = 1; pos <= repeated.length - selected.size + 1; pos++) {
+		const bound = groupPositionBoundary(repeated, selected, pos);
+		ok(bound !== null, 'valid absolute position');
+		const plan = planGroupMove(repeated, selected, bound!)!;
+		ok(plan.items.findIndex((r) => selected.has(r.set_video_id!)) === pos - 1, 'exact final position');
+		cases++;
+	}
+}
+ok(planGroupMove(items, new Set(['sv_a']), items.length, true) === null, 'cannot append to unloaded playlist');
+ok(planGroupMove(itemsMissing, new Set(['sv_a']), 1) === null, 'cannot move before an unknown occurrence');
+ok(planGroupMove(items, new Set(['missing']), 0) === null, 'cannot move a stale selection');
+ok(planGroupMove([items[0], items[0]], new Set(['sv_a']), 0) === null, 'cannot move ambiguous occurrence');
+ok(groupPositionBoundary(items, new Set(['sv_a']), 0) === null, 'reject zero position');
+ok(groupPositionBoundary(items, new Set(['sv_a']), 5) === null, 'reject out of range position');
+console.log(`ok: ${cases} group-move/position cases`);
+
+ok(canDropGroupAt(items, new Set(['sv_c', 'sv_d']), 2, true) === false, 'selected suffix cannot anchor an unloaded end');
+ok(canDropGroupAt(items, new Set(['sv_b']), 1, true) === true, 'skip selected row to known anchor');
+ok(canDropGroupAt(itemsMissing, new Set(['sv_a']), 0, false) === false, 'unknown successor rejected');

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
@@ -23,11 +24,13 @@
 	let {
 		selection,
 		from,
-		onRemove
+		onRemove,
+		extraActions
 	}: {
 		selection: TrackSelection;
 		from?: string;
 		onRemove?: (songs: SongItem[]) => Promise<void>;
+		extraActions?: Snippet;
 	} = $props();
 	let busy = $state(false);
 	// Second click confirms: a bulk removal is not undoable, and the button sits next to Clear.
@@ -182,6 +185,7 @@
 				</Button>
 			</div>
 
+			{@render extraActions?.()}
 			{#if selection.pending || selection.lost}
 				<p class="px-2 text-xs text-muted-foreground" role="status">
 					{selection.pending ? t('selection.pending', { count: selection.pending }) : ''}

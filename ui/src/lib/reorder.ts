@@ -24,3 +24,67 @@ export function canDropAt(dropAt: number, items: { set_video_id?: string }[], ha
 	if (dropAt < items.length && !items[dropAt]?.set_video_id) return false;
 	return true;
 }
+
+// A group is defined by playlist occurrence IDs, so duplicate videos remain distinct.
+// dropAt is a boundary in the original list; selected rows are removed before inserting.
+export function planGroupMove<T extends { set_video_id?: string }>(
+	items: T[], selected: ReadonlySet<string>, dropAt: number, hasMore = false
+): { items: T[]; moves: { id: string; before: string | null }[] } | null {
+	if (!Number.isInteger(dropAt) || dropAt < 0 || dropAt > items.length || !selected.size) return null;
+	const ids = items.map((item) => item.set_video_id);
+	const known = ids.filter((id): id is string => !!id);
+	if (new Set(known).size !== known.length) return null;
+	const isSelected = (item: T) => !!item.set_video_id && selected.has(item.set_video_id);
+	const group = items.filter(isSelected);
+	if (group.length !== selected.size) return null;
+	const remaining = items.filter((item) => !isSelected(item));
+	const at = items.slice(0, dropAt).filter((item) => !isSelected(item)).length;
+	const successor = remaining[at];
+	if (successor ? !successor.set_video_id : hasMore) return null;
+	const result = [...remaining.slice(0, at), ...group, ...remaining.slice(at)];
+	if (result.every((item, i) => item === items[i])) return { items, moves: [] };
+	// Work backwards, anchoring each moved occurrence to the next one. Simulate the
+	// backend's single-row writes to avoid sending moves that are already satisfied.
+	const working = [...items];
+	const moves: { id: string; before: string | null }[] = [];
+	let before = successor?.set_video_id ?? null;
+	for (let i = group.length - 1; i >= 0; i--) {
+		const item = group[i];
+		const id = item.set_video_id!;
+		const from = working.indexOf(item);
+		const dest = before === null ? working.length : working.findIndex((r) => r.set_video_id === before);
+		if (from < 0 || dest < 0) return null;
+		if (from + 1 !== dest) {
+			working.splice(from, 1);
+			working.splice(dest > from ? dest - 1 : dest, 0, item);
+			moves.push({ id, before });
+		}
+		before = id;
+	}
+	return { items: result, moves };
+}
+
+// The requested position is the 1-based position of the first row AFTER moving the group.
+export function groupPositionBoundary<T extends { set_video_id?: string }>(
+	items: T[], selected: ReadonlySet<string>, position: number
+): number | null {
+	if (!Number.isInteger(position) || position < 1 || position > items.length - selected.size + 1) return null;
+	let remaining = 0;
+	for (let i = 0; i < items.length; i++) {
+		if (items[i].set_video_id && selected.has(items[i].set_video_id!)) continue;
+		if (++remaining === position) return i;
+	}
+	return items.length;
+}
+
+// Cheap validation for dragover: skip selected rows to find the first real anchor.
+export function canDropGroupAt(
+	items: { set_video_id?: string }[], selected: ReadonlySet<string>, dropAt: number, hasMore: boolean
+): boolean {
+	if (dropAt < 0 || dropAt > items.length) return false;
+	for (let i = dropAt; i < items.length; i++) {
+		const id = items[i].set_video_id;
+		if (!id || !selected.has(id)) return !!id;
+	}
+	return !hasMore;
+}

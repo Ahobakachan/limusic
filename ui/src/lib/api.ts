@@ -1080,6 +1080,9 @@ export const removeManyFromPlaylist = (playlistId: string, tracks: [string, stri
 /** Move a playlist row in front of another one (`beforeSetVideoId`), or to the end when null. */
 export const moveInPlaylist = (playlistId: string, setVideoId: string, beforeSetVideoId: string | null) =>
 	invoke<void>('move_in_playlist', { playlistId, setVideoId, beforeSetVideoId });
+/** Apply one group move using the existing YouTube multi-action endpoint or a local transaction. */
+export const moveManyInPlaylist = (playlistId: string, moves: [string, string | null][]) =>
+	invoke<void>('move_many_in_playlist', { playlistId, moves });
 /** `local` keeps it on this machine instead of the account, the only kind there is signed out.
  *  Answers the new id: a `LOCALPLAYLIST:` browseId for a local one, YouTube's playlist id else. */
 export const createPlaylist = (title: string, local = false) =>

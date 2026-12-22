@@ -2198,6 +2198,40 @@ pub async fn move_in_playlist(
     Ok(())
 }
 
+/// Move multiple playlist occurrences in order, as one edit for YouTube or one
+/// transaction for a local list. Each pair is (occurrence id, successor id or null).
+#[tauri::command]
+pub async fn move_many_in_playlist(
+    state: St<'_>,
+    playlist_id: String,
+    moves: Vec<(String, Option<String>)>,
+) -> Result<(), String> {
+    if moves.is_empty() {
+        return Ok(());
+    }
+    if is_local_playlist(&playlist_id) {
+        let mut steps = Vec::with_capacity(moves.len());
+        for (id, before) in moves {
+            let row = id.parse::<i64>().map_err(|_| GONE.to_string())?;
+            let successor = before
+                .map(|b| b.parse::<i64>().map_err(|_| GONE.to_string()))
+                .transpose()?;
+            steps.push((row, successor));
+        }
+        let key = local_key(&playlist_id)?;
+        return state
+            .db
+            .move_local_playlist_tracks(key, &steps, crate::db::now_secs())
+            .map_err(db_err);
+    }
+    let client = editable_playlist(&state, &playlist_id)?;
+    state
+        .it
+        .playlist_move_many(client, &playlist_id, &moves)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// `local`: keep it on this machine instead of the account (issue #251), which is the only kind
 /// there is while signed out. Answers the new playlist's id, a `LOCALPLAYLIST:` browseId for that.
 #[tauri::command]
@@ -3640,7 +3674,7 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
         prerelease: bool,
     }
     let releases: Vec<GhRelease> = crate::http::client()
-        .get("https://api.github.com/repos/SimoHypers/limusic/releases?per_page=20")
+        .get("https://api.github.com/repos/Ahobakachan/limusic/releases?per_page=20")
         .header("User-Agent", concat!("Limusic/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(15))
@@ -3678,26 +3712,16 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
 ///
 /// Reads the same `Env::appimage` the updater plugin decides on, so the two cannot disagree.
 #[tauri::command]
-pub fn can_self_update(app: tauri::AppHandle) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        use tauri::Manager;
-        app.env().appimage.is_some()
-    }
-    // Windows runs the NSIS installer and macOS swaps the .app bundle; both work however the app
-    // was installed.
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = app;
-        true
-    }
+pub fn can_self_update(_app: tauri::AppHandle) -> bool {
+    // Fork preview builds have no dedicated trusted updater key yet.
+    false
 }
 
 /// The beta channel's manifest. `beta` is a permanent prerelease holding nothing but this file, and
 /// the release workflows move it to the newest release candidate, or to the newest release once that
 /// is ahead, so the URL never changes.
 const BETA_MANIFEST: &str =
-    "https://github.com/SimoHypers/limusic/releases/download/beta/latest.json";
+    "https://github.com/Ahobakachan/limusic/releases/download/beta/latest.json";
 
 /// What the updater plugin's own `check` command returns, so the UI can wrap it in the plugin's
 /// `Update` class and install it the usual way.

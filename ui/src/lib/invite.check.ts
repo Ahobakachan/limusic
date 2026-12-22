@@ -56,3 +56,5 @@ eq(parseInvite('https://limusic.app/listen/#K7QX2M'), room('', 'K7QX2M'), 'paste
 eq(parseInvite('https://music.youtube.com/'), null, 'other URL');
 
 console.log('ok');
+
+if (!parseInviteLink("limusicplus://listen/K7QX2M")) throw new Error("fork scheme");

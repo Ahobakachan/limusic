@@ -114,6 +114,12 @@
 		"lyrics_hint": "Lyrics. Karaoke is on, and its switch is at the bottom of the lyrics."
 	},
 	"selection": {
+		"move_load_all": "Load all to move tracks",
+		"move_position": "Move to position",
+		"move_saving": "Saving order…",
+		"move_hint": "Drag any selected row or enter the final position of the first selected track.",
+		"move_invalid": "Cannot move these tracks. Check the position and playlist loading.",
+		"move_partial": "Move interrupted; some changes may have been saved. Reloaded playlist. {error}",
 		"actions": "Selected track actions",
 		"count": "{count} selected",
 		"selected": "Selected",

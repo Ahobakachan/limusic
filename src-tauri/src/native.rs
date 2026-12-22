@@ -24,7 +24,7 @@ pub const FRONT_KEY: &str = "native_front";
 pub const EXE_KEY: &str = "native_exe";
 const SWITCH: &str = "LIMUSIC_SWITCH";
 /// The native app's update channel: a prerelease holding nothing but this file.
-const MANIFEST: &str = "https://github.com/SimoHypers/limusic/releases/download/native/latest.json";
+const MANIFEST: &str = "https://github.com/Ahobakachan/limusic/releases/download/native/latest.json";
 
 /// Why a launch was not handed over, for the log once it exists (`hand_over` runs before it).
 pub static NOT_HANDED: OnceLock<String> = OnceLock::new();
@@ -70,6 +70,9 @@ fn can_switch(app: &tauri::AppHandle) -> bool {
 /// The native beta this system can take, or none when the channel has no build for it.
 #[tauri::command]
 pub async fn native_offer(app: tauri::AppHandle) -> Result<Option<Offer>, String> {
+    if !crate::commands::can_self_update(app.clone()) {
+        return Ok(None);
+    }
     let Some(key) = key() else { return Ok(None) };
     let manifest: serde_json::Value = crate::http::client()
         .get(manifest_url())
@@ -408,7 +411,7 @@ fn bundle_binary(app: &Path) -> Option<PathBuf> {
 /// `native_front` and `native_exe`, read straight from the profile: the app has not opened it yet.
 fn rows() -> Option<(String, Option<String>)> {
     // Tauri's app_data_dir for our identifier, as the native app finds the same profile.
-    let path = dirs::data_dir()?.join("com.limusic.desktop").join("limusic.sqlite");
+    let path = dirs::data_dir()?.join("com.ahobakachan.limusicplus.desktop").join("limusic.sqlite");
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = rusqlite::Connection::open_with_flags(path, flags).ok()?;

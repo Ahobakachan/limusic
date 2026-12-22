@@ -42,4 +42,9 @@ ok(v(BOTTOM - 48) === 900, 'half into the bottom zone is half speed');
 // fight between the two branches (the top wins — it's the one home's drop target lives at).
 ok(edgeVelocity(150, 100, 200) < 0, 'a short container still picks a direction');
 
+// Playlists use a gentler quadratic ramp, without sacrificing full edge speed.
+ok(edgeVelocity(TOP + 48, TOP, BOTTOM, true) === -450, 'precise half-zone speed');
+ok(edgeVelocity(BOTTOM - 48, TOP, BOTTOM, true) === 450, 'precise bottom half-zone speed');
+ok(edgeVelocity(TOP, TOP, BOTTOM, true) === -1800, 'precise full speed unchanged');
+ok(edgeVelocity(600, TOP, BOTTOM, true) === 0, 'precise center stays still');
 console.log('ok');

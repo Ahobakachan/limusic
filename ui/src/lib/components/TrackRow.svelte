@@ -14,6 +14,7 @@
 	import * as api from '$lib/api';
 	import type { SongItem } from '$lib/api';
 	import { thumb } from '$lib/thumb';
+	import { displayTitle } from '$lib/displayTitle';
 	import { SuggestedIcon } from '$lib/shuffleIcons';
 	import { lt } from '$lib/lt.svelte';
 	import { goto } from '$app/navigation';
@@ -346,8 +347,8 @@
 		</div>
 		<div class="min-w-0 flex-1">
 			<div class="flex min-w-0 items-center gap-2">
-				<span class="min-w-0 truncate text-sm font-medium {active ? 'text-primary' : ''}">
-					{song.title}
+				<span title={song.title} class="min-w-0 truncate text-sm font-medium {active ? 'text-primary' : ''}">
+					{displayTitle(song.title)}
 				</span>
 				{#if song.queued_by}
 					<span

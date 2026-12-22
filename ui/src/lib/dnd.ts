@@ -47,11 +47,14 @@ const MAX_STEP = 100;
  * entirely while the button is still down). Negative scrolls up. Pure — the loop below is the only
  * impure part.
  */
-export function edgeVelocity(y: number, top: number, bottom: number): number {
+export function edgeVelocity(y: number, top: number, bottom: number, precise = false): number {
+	// Playlist reordering needs a slow, controllable approach to an insertion line
+	// but still reaches the original maximum at the edge for very long lists.
+	const ramp = (distance: number) => SPEED * Math.pow(1 - Math.max(distance, 0) / EDGE, precise ? 2 : 1);
 	const up = y - top;
-	if (up < EDGE) return -SPEED * (1 - Math.max(up, 0) / EDGE);
+	if (up < EDGE) return -ramp(up);
 	const down = bottom - y;
-	if (down < EDGE) return SPEED * (1 - Math.max(down, 0) / EDGE);
+	if (down < EDGE) return ramp(down);
 	return 0;
 }
 
@@ -92,7 +95,7 @@ export function dragScroll(el: HTMLElement, mime: string = ITEM_MIME) {
 		const dt = Math.min(now - last, MAX_STEP) / 1000;
 		last = now;
 		const box = el.getBoundingClientRect();
-		el.scrollTop += edgeVelocity(y, box.top, box.bottom) * dt;
+		el.scrollTop += edgeVelocity(y, box.top, box.bottom, mime === PLAYLIST_ROW_MIME) * dt;
 	}
 
 	function over(e: DragEvent) {

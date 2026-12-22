@@ -51,7 +51,7 @@
 	import { ON_REPEAT_ID } from '$lib/api';
 	import type { BrowseItem, PlaylistPage, SongItem } from '$lib/api';
 	import { dragScroll, PLAYLIST_ROW_MIME } from '$lib/dnd';
-	import { canDropAt, reorder, successorId } from '$lib/reorder';
+	import { canDropAt, reorder, successorId, planGroupMove, groupPositionBoundary, canDropGroupAt } from '$lib/reorder';
 	import { getCached, putCached, invalidateCachedPrefix } from '$lib/pagecache';
 	import { thumb } from '$lib/thumb';
 	import { appearance } from '$lib/theme.svelte';
@@ -124,12 +124,40 @@
 	// `dropAt` is the index the dragged row goes in front of.
 	let dropAt = $state<number | null>(null);
 	let moving = $state(false);
+	let dragIds = $state.raw<ReadonlySet<string>>(new Set());
+	let movePosition = $state<number | undefined>(1);
+	let preparingMove = $state(false);
+
+	function clearDrag() {
+		dragFrom = null;
+		dropAt = null;
+		dragIds = new Set();
+	}
+
+	function selectedIds(): Set<string> | null {
+		const ids = selection.songs.map((song) => song.set_video_id);
+		if (selection.pending || selection.hidden || selection.selectingAll ||
+			ids.length !== selection.count || ids.some((id) => !id)) return null;
+		const set = new Set(ids as string[]);
+		return set.size === selection.count && set.size ? set : null;
+	}
+
+	function rowDraggable(n: number) {
+		return canReorder && !moving && !preparingMove && !!shown[n]?.set_video_id &&
+			(!selection.active || (!pl?.continuation && selection.has(selection.visibleKeys[n]) &&
+				!selection.pending && !selection.hidden && !selection.selectingAll));
+	}
 
 	function onDragStart(e: DragEvent, n: number) {
 		// A child's drag bubbles here too (the cover art is a native image drag), so check the row
 		// is reorderable at all, not just `draggable`: with a filter or a sort, `n` is not an index
 		// into `pl.items`.
-		if (!e.dataTransfer || !canReorder || moving || !shown[n]?.set_video_id) return;
+		if (!e.dataTransfer || !rowDraggable(n)) { e.preventDefault(); return; }
+		if (selection.active) {
+			const ids = selectedIds();
+			if (!ids || !ids.has(shown[n].set_video_id!)) { e.preventDefault(); return; }
+			dragIds = ids;
+		} else dragIds = new Set();
 		e.dataTransfer.setData(PLAYLIST_ROW_MIME, String(n));
 		e.dataTransfer.effectAllowed = 'move';
 		dragFrom = n;
@@ -138,22 +166,80 @@
 	function onDragOver(e: DragEvent, n: number) {
 		if (dragFrom === null || !e.dataTransfer?.types.includes(PLAYLIST_ROW_MIME)) return;
 		e.preventDefault();
-		e.dataTransfer.dropEffect = 'move';
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		const target = e.clientY < r.top + r.height / 2 ? n : n + 1;
-		if (canDropAt(target, shown, !!pl?.continuation)) {
+		const valid = canReorder && (dragIds.size
+			? !pl?.continuation && canDropGroupAt(shown, dragIds, target, false)
+			: canDropAt(target, shown, !!pl?.continuation));
+		e.dataTransfer.dropEffect = valid ? 'move' : 'none';
+		if (valid) {
 			dropAt = target;
 		} else {
 			dropAt = null;
 		}
 	}
 
-	function onDrop() {
+	function onDrop(e: DragEvent) {
+		e.preventDefault();
 		if (dragFrom !== null && dropAt !== null) {
-			moveTrack(dragFrom, dropAt);
+			if (dragIds.size) void moveGroup(dragIds, dropAt);
+			else if (canReorder) void moveTrack(dragFrom, dropAt);
 		}
-		dragFrom = null;
-		dropAt = null;
+		clearDrag();
+	}
+
+	async function moveGroup(ids: ReadonlySet<string>, boundary: number) {
+		if (!pl || !canReorder || moving || preparingMove || pl.continuation) return;
+		const original = pl.items;
+		const plan = planGroupMove(original, ids, boundary);
+		if (!plan) { toast.error(t('selection.move_invalid')); return; }
+		if (!plan.moves.length) return;
+		const pid = id;
+		const epoch = auth.epoch;
+		const local = api.isLocalPlaylist(pid);
+		moving = true;
+		// Do not publish a speculative order while the batch is in flight.
+		try {
+			await api.moveManyInPlaylist(pid, plan.moves.map(({ id, before }) => [id, before]));
+			if (epoch !== auth.epoch) return;
+			invalidateCachedPrefix(`playlist:${pid}`);
+			if (pid === id && epoch === auth.epoch && pl && sort === 'default' && !desc) {
+				if (pl.items === original) {
+					pl = { ...pl, items: plan.items, ...(local && { thumbnail: plan.items[0]?.thumbnail }) };
+					cacheCurrent();
+				} else await load(pid);
+			}
+			if (local) refreshLocalPlaylists();
+		} catch (e) {
+			// A lost reply may mean the server applied the whole batch. Never pretend
+			// the move was rolled back: read the authoritative order instead.
+			invalidateCachedPrefix(`playlist:${pid}`);
+			if (pid === id && epoch === auth.epoch) {
+				selection.exit();
+				await load(pid);
+			}
+			if (local) refreshLocalPlaylists();
+			toast.error(t('selection.move_partial', { error: String(e) }));
+		} finally {
+			moving = false;
+		}
+	}
+
+	async function prepareGroupMove() {
+		if (preparingMove || moving) return;
+		preparingMove = true;
+		try {
+			if (!await loadAll()) toast.error(t('selection.move_invalid'));
+		} finally { preparingMove = false; }
+	}
+
+	function moveToPosition() {
+		if (!pl || pl.continuation || !canReorder || moving || preparingMove) return;
+		const ids = selectedIds();
+		const boundary = ids && movePosition !== undefined
+			? groupPositionBoundary(pl.items, ids, movePosition) : null;
+		if (!ids || boundary === null) { toast.error(t('selection.move_invalid')); return; }
+		void moveGroup(ids, boundary);
 	}
 
 	// Optimistic update: reorders immediately and reverts on error. `pl` is `$state.raw`,
@@ -198,8 +284,9 @@
 
 	$effect(() => {
 		id;
-		dragFrom = null;
-		dropAt = null;
+		auth.epoch;
+		clearDrag();
+		movePosition = 1;
 	});
 	// A random song's cover, the hero backdrop when the playlist has no cover of its own.
 	let bgImage = $state<string | null>(null);
@@ -381,11 +468,11 @@
 		// header count would be the wrong number to offer there.
 		() => (filtering ? undefined : headerCount), loadAll);
 	const filtering = $derived(!!applied.trim());
-	// Requires default manual order, no reverse, no filter, and no selection active, otherwise
+	// Requires default manual order, no reverse and no filter, otherwise
 	// the rendered row indexes would not match `pl.items`. Not gated on `moving`: the rows stay
 	// `select-none` while a move saves, or a press in that window starts a text selection.
 	const canReorder = $derived(
-		editable && !isOnRepeat && sort === 'default' && !desc && !filtering && !selection.active && !resorting
+		editable && !isOnRepeat && sort === 'default' && !desc && !filtering && !resorting
 	);
 	// YouTube's own count, which is what the subtitle under the title shows until every page is in.
 	// An upper bound, not a count: it includes rows that never arrive (unavailable, region-blocked).
@@ -481,12 +568,13 @@
 
 	function chooseSort(key: SortKey) {
 		sortOpen = false;
-		if (key === sort) return;
+		if (moving || preparingMove || key === sort) return;
 		sort = key;
 		applySort();
 	}
 
 	function toggleDesc() {
+		if (moving || preparingMove) return;
 		desc = !desc;
 		applySort();
 	}
@@ -1122,7 +1210,7 @@
 
 	// The liked-music auto-playlist can't be edited like a normal one — removing = un-liking.
 	async function removeTrack(track: SongItem) {
-		if (!pl) return;
+		if (!pl || moving) return;
 		if (!isLiked && !track.set_video_id) return;
 		const prev = pl.items;
 		// Reassign `pl` (not mutate `pl.items`) so the list re-renders immediately. Match by the
@@ -1155,7 +1243,7 @@
 	/** The bulk bar's Remove. One request for a normal playlist; Liked Music has only per-song
 	 *  unrate, so that one loops and keeps whichever rows failed. */
 	async function removeSelected(tracks: SongItem[]) {
-		if (!pl) return;
+		if (!pl || moving) return;
 		const targets = tracks.filter((t) => isLiked || t.set_video_id);
 		if (!targets.length) return;
 		const prev = pl.items;
@@ -1221,8 +1309,7 @@
 <svelte:window
 	ondragend={() => {
 		// A drag cancelled with Esc never reaches `drop`, so window `dragend` cleans up state.
-		dragFrom = null;
-		dropAt = null;
+		clearDrag();
 	}}
 />
 
@@ -1417,8 +1504,28 @@
 			<TrackSelectionBar
 				{selection}
 				from={pl.title}
-				onRemove={isLiked || editable ? removeSelected : undefined}
-			/>
+				onRemove={!moving && (isLiked || editable) ? removeSelected : undefined}
+			>
+				{#snippet extraActions()}
+					{#if selection.count && canReorder}
+						{#if pl?.continuation}
+							<Button size="sm" variant="outline" disabled={moving || preparingMove}
+								onclick={prepareGroupMove}>{t('selection.move_load_all')}</Button>
+						{:else}
+							<div class="flex flex-wrap items-center justify-center gap-2">
+								<input type="number" min="1" max={Math.max(1, shown.length - selection.count + 1)}
+									bind:value={movePosition} disabled={moving || preparingMove}
+									aria-label={t('selection.move_position')}
+									class="w-24 rounded-md border bg-background px-2 py-1 text-sm"
+									onkeydown={(e) => { if (e.key === ' ') e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); moveToPosition(); } }} />
+								<Button size="sm" variant="outline" disabled={moving || preparingMove || selection.pending > 0}
+									onclick={moveToPosition}>{moving ? t('selection.move_saving') : t('selection.move_position')}</Button>
+							</div>
+							<p class="text-center text-xs text-muted-foreground">{t('selection.move_hint')}</p>
+						{/if}
+					{/if}
+				{/snippet}
+			</TrackSelectionBar>
 			<div
 				class="p-4 transition-opacity {resorting ? 'opacity-50' : ''}"
 				aria-busy={resorting}
@@ -1436,8 +1543,8 @@
 								<!-- data-row: what the scroller measures a row's real height from. -->
 								<div
 									role="listitem"
-									class="relative {canReorder ? 'select-none' : ''} {dragFrom === n ? 'opacity-40' : ''}"
-									draggable={canReorder && !moving && !!item.set_video_id}
+									class="relative {canReorder ? 'select-none' : ''} {dragFrom === n || (item.set_video_id && dragIds.has(item.set_video_id)) ? 'opacity-40' : ''}"
+									draggable={rowDraggable(n)}
 									ondragstart={(e) => onDragStart(e, n)}
 									ondragover={(e) => onDragOver(e, n)}
 									ondrop={onDrop}

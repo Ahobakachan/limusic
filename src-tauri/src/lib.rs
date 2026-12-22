@@ -1745,6 +1745,7 @@ pub fn run() {
             commands::remove_from_playlist,
             commands::remove_many_from_playlist,
             commands::move_in_playlist,
+            commands::move_many_in_playlist,
             commands::create_playlist,
             commands::edit_playlist_details,
             commands::set_playlist_collaboration,
@@ -2165,7 +2166,7 @@ mod tests {
         let base: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let schemes = base["plugins"]["deep-link"]["desktop"]["schemes"].as_array().unwrap();
-        assert!(schemes.contains(&serde_json::json!("limusic")));
+        assert!(schemes.contains(&serde_json::json!("limusicplus")));
         // GIO and kde-open pass a URL only to a `%u`, and the bundler's own template has none.
         assert!(include_str!("../limusic.desktop").contains("Exec={{exec}} %u"));
     }
