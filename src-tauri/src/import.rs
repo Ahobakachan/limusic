@@ -475,6 +475,43 @@ async fn before_youtube(state: &AppState, gen: Option<u64>, ask: Ask) -> Result<
     Ok(())
 }
 
+/// A read-only catalog probe, paced by the existing import budget. It does not resolve or
+/// start a stream, and a client refusal is not proof of permanent unavailability.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairProbe {
+    status: String,
+    reason: Option<String>,
+}
+
+pub async fn repair_probe(state: &AppState, video_id: &str) -> Result<RepairProbe, String> {
+    if video_id.is_empty() || video_id.len() > 128 || !video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("invalid_video_id".into());
+    }
+    let client = metadata_client(state)?;
+    before_youtube(state, None, Ask::Search).await.map_err(Halt::code)?;
+    let result = state.it.player(client, video_id, None, None, None).await
+        .map_err(|e| halt_for(state, e).code())?;
+    let status = result.playability_status;
+    note_playability(status.reason.as_deref());
+    Ok(RepairProbe { status: status.status, reason: status.reason })
+}
+
+/// Search both catalog types with the same request budget as import, without search history.
+pub async fn repair_search(state: &AppState, query: &str) -> Result<Vec<SongItem>, String> {
+    if query.trim().is_empty() || query.len() > 4096 {
+        return Err("invalid_query".into());
+    }
+    let client = metadata_client(state)?;
+    before_youtube(state, None, Ask::Search).await.map_err(Halt::code)?;
+    let mut items = state.it.search_songs(client, query, false).await
+        .map_err(|e| halt_for(state, e).code())?.items;
+    before_youtube(state, None, Ask::Search).await.map_err(Halt::code)?;
+    items.extend(state.it.search_videos(client, query).await
+        .map_err(|e| halt_for(state, e).code())?.items);
+    Ok(items)
+}
+
 /// Search for one track: songs first, then videos when no song is even a plausible guess
 /// (covers, live sets and releases that never got an official upload only exist as videos; the
 /// video search answers nothing when the user hides music videos). Best first, at most six.

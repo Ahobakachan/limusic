@@ -1,5 +1,23 @@
 {
 	"plus_repair": {
+		"omitted": "YouTube reports {count} more entries than it returned. Entries without data cannot be recovered from this response.",
+		"scan": "Check playlist",
+		"scan_description": "Find unavailable recordings and suggest replacements. Scanning does not modify the playlist.",
+		"rescan": "Reload list",
+		"deep_scan": "Deep scan",
+		"find_all": "Find all alternatives",
+		"stop": "Stop",
+		"scan_counts": "Tracks: {total} · Issues: {issues} · Replaced: {completed}",
+		"flagged": "YouTube marked this track unavailable.",
+		"refused": "Player refused access: this does not necessarily mean deletion.",
+		"no_occurrence": "Missing occurrence identity: cannot safely replace.",
+		"skip": "Skip",
+		"no_flagged": "No problem entries found in the checked data.",
+		"deep_limit": "Deep scanning checks one track at a time and may take a while. A player refusal does not establish permanent unavailability.",
+		"confirm_batch": "Replace {count} selected recordings? Each original is removed only after the new row is confirmed at its position.",
+		"replace_selected": "Replace selected ({count})",
+		"batch_interrupted": "Stopped at the first error. Completed replacements remain; check the rest.",
+
 		"choose": "Select the replacement recording",
 		"search": "Search",
 		"replace": "Replace in playlist",

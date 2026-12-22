@@ -46,3 +46,9 @@ Private uploads can be mixed with catalog songs in playlists but are only playab
 - Remote playlist opening always fetches the account's current order (unless a deliberate local view sort is saved). Old plain-manual local overrides are ignored and previously loaded continuation pages are never spliced onto a new first page. Sort menu offers an explicit account-order reload (read-only).
 - Follow server-supplied continuation tokens one page at a time for the playlist display and write verification. Reject overlapping occurrence IDs while retaining repeated videos with distinct IDs. This may load very large playlists slower than speculative parallel pagination.
 - Live comparison against Aeri and YT Music on the affected account is still required.
+
+## Whole-playlist repair (desktop preview)
+- Read all available pages into a repair dialog, show flagged occurrences and report the gap against the server's declared count. Optional deeper player-status probes detect unmarked refusals, without starting playback. A refusal may reflect the client/account rather than permanent unavailability.
+- Search both song and video catalogs using the import request budget. Only suggest a selection for a matching normalized artist, title and duration within four seconds; otherwise leave the choice to the user. Confirm selected replacements as a batch.
+- Validate a candidate's player status, apply each replacement with the existing ordered/verified single-occurrence operation, stop on the first failure, and refresh the source list after writes. No fully atomic multi-row rollback; partial writes can leave an additional occurrence. No automatic external file acquisition/upload or recovery of omitted identities yet.
+- Windows preview now publishes verified installers before the independent Spotify Rust test, which previously failed to link a V8 archive after the installer was already built. The test remains enabled and retries with a clean V8 package build.

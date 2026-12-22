@@ -51,6 +51,17 @@ pub async fn song(state: St<'_>, video_id: String) -> Result<SongItem, String> {
     next.items.into_iter().find(|i| i.video_id == video_id).ok_or_else(|| "not_found".into())
 }
 
+/// Inspect the player response without interrupting playback or recording history.
+#[tauri::command]
+pub async fn repair_probe(state: St<'_>, video_id: String) -> Result<crate::import::RepairProbe, String> {
+    crate::import::repair_probe(&state, &video_id).await
+}
+
+#[tauri::command]
+pub async fn repair_search(state: St<'_>, query: String) -> Result<Vec<SongItem>, String> {
+    crate::import::repair_search(&state, &query).await
+}
+
 /// Unfiltered search → categorized sections for the search page. `record_history` as in [`search`].
 #[tauri::command]
 pub async fn search_all(

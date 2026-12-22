@@ -33,3 +33,32 @@ export function replacementCandidates(original: SongItem, rows: SongItem[]): Son
 		seen.add(r.video_id); return true;
 	}).sort((a,b) => score(b)-score(a));
 }
+
+export type RepairIssue = { key: string; song: SongItem; index: number; status: 'flagged' | 'refused'; reason?: string };
+export type RepairChoice = { original: SongItem; candidate: SongItem };
+
+export function flaggedIssues(rows: SongItem[]): RepairIssue[] {
+	return rows.flatMap((song, index) => song.unavailable
+		? [{ key: song.set_video_id ?? `index:${index}`, song, index, status: 'flagged' as const }] : []);
+}
+
+const normalized = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const clearLabels = (s: string) => s.replace(/\s*[([\{](?:official (?:audio|video|music video)|lyrics?|visualizer|audio|hd|4k)[)\]}]\s*/gi, ' ').trim();
+function durationSecs(s?: string) {
+	if (!s || !/^\d+(?::\d{2}){1,2}$/.test(s)) return null;
+	return s.split(':').reduce((n, p) => n * 60 + Number(p), 0);
+}
+
+/** Preselect only near-identical metadata, with duration. Different live/remix versions are
+ * intentionally not treated as exact. A user still confirms the batch explicitly. */
+export function highConfidenceReplacement(original: SongItem, candidates: SongItem[]): SongItem | undefined {
+	const duration = durationSecs(original.duration);
+	const title = normalized(clearLabels(original.title)), artist = normalized(original.artists);
+	if (duration === null || !title || !artist) return;
+	return candidates.find(c => {
+		const d = durationSecs(c.duration);
+		return !!c.video_id && c.video_id !== original.video_id && !c.unavailable
+			&& normalized(clearLabels(c.title)) === title && normalized(c.artists) === artist
+			&& d !== null && Math.abs(d - duration) <= 4;
+	});
+}

@@ -229,9 +229,6 @@ jobs:
           cargo test --locked -p innertube --lib greyed_playlist_song_keeps_identity_and_availability
           cargo test --locked -p innertube --lib duplicate_add_is_rejected
           tauri build --bundles nsis,msi --config '{"build":{"beforeBuildCommand":""}}'
-          export PATH="$(cygpath -u "$MPV_DIR"):$PATH"
-          export STATIC_VCRUNTIME=true
-          cargo test --release --locked -p limusic-app --lib import::tests::append_only
       - name: Verify native import table
         shell: pwsh
         run: ./scripts/check-windows-imports.ps1 -Exe target/release/limusic-app.exe
@@ -244,3 +241,14 @@ jobs:
             target/release/bundle/msi/*.msi
           if-no-files-found: error
           retention-days: 14
+
+      # Tauri injects its own target/features; a standalone cargo test can rebuild V8 with a stale
+      # cached native archive. Publish the verified installers before running this separate test.
+      - name: Test Spotify append-only sync
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$(cygpath -u "$MPV_DIR"):$PATH"
+          export STATIC_VCRUNTIME=true
+          cargo clean --release -p v8
+          cargo test --release --locked -p limusic-app --lib import::tests::append_only

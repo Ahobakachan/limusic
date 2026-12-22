@@ -1619,6 +1619,8 @@ pub fn run() {
             commands::get_live_now,
             commands::search_videos,
             commands::song,
+            commands::repair_probe,
+            commands::repair_search,
             commands::play,
             commands::play_index,
             commands::switch_version,

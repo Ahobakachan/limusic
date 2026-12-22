@@ -393,6 +393,8 @@ export const search = (query: string, recordHistory = false) =>
 export const searchVideos = (query: string) => invoke<SongItem[]>('search_videos', { query });
 /** One song or video by id, title and art included (a pasted YouTube link). */
 export const song = (videoId: string) => invoke<SongItem>('song', { videoId });
+export const repairSearch = (query: string) => invoke<SongItem[]>('repair_search', { query });
+export const repairProbe = (videoId: string) => invoke<{ status: string; reason?: string }>('repair_probe', { videoId });
 /** Unfiltered search → categorized sections. */
 export const searchAll = (query: string, recordHistory = false) =>
 	invoke<SearchResults>('search_all', { query, recordHistory });

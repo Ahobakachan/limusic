@@ -35,7 +35,8 @@
 	import LimusicLoader from '$lib/components/LimusicLoader.svelte';
 	import TrackRow from '$lib/components/TrackRow.svelte';
 	import PlaylistReplacementDialog from '$lib/components/PlaylistReplacementDialog.svelte';
-	import { addedReplacement } from '$lib/playlist-repair';
+	import PlaylistRepairDialog from '$lib/components/PlaylistRepairDialog.svelte';
+	import { addedReplacement, type RepairChoice } from '$lib/playlist-repair';
 	import TrackColumns, { chosen, loadMyPlays, myPlays } from '$lib/components/TrackColumns.svelte';
 	import { availableColumns, fitColumns } from '$lib/trackcolumns';
 	import TrackSelectionBar from '$lib/components/TrackSelectionBar.svelte';
@@ -198,12 +199,12 @@
 	}
 
 	// Read the account order, not an optimistic cache or an explicit alternate sort.
-	async function readMovePage(pid: string, epoch: number): Promise<PlaylistPage> {
+	async function readMovePage(pid: string, epoch: number, requireManual = true): Promise<PlaylistPage> {
 		const check = () => { if (epoch !== auth.epoch || pid !== id) throw new Error(t('selection.move_invalid')); };
 		check();
 		let fresh = await api.getPlaylist(pid);
 		check();
-		if (fresh.sortMenu?.selected && fresh.sortMenu.selected !== 'default')
+		if (requireManual && fresh.sortMenu?.selected && fresh.sortMenu.selected !== 'default')
 			throw new Error(t('selection.move_manual_required'));
 		const tokens = new Set<string>();
 		while (fresh.continuation) {
@@ -312,9 +313,29 @@
 	}
 
 	let replacementTarget = $state.raw<SongItem | null>(null);
-	async function replaceTrack(candidate: SongItem) {
-		const target = replacementTarget;
-		if (!target?.set_video_id || !pl || !editable || moving || preparingMove || updatingFromSpotify || api.isLocalPlaylist(id)) return;
+	let repairOpen = $state(false);
+	let repairApplying = $state(false);
+	async function scanRepairRows() {
+		const fresh = await readMovePage(id, auth.epoch, false);
+		return {items: fresh.items, expected: subtitleCount(fresh.subtitle)};
+	}
+	async function applyRepairBatch(choices: RepairChoice[]) {
+		if (!editable || moving || preparingMove || updatingFromSpotify || repairApplying) return 0;
+		const pid = id, epoch = auth.epoch;
+		repairApplying = true;
+		let done = 0;
+		try {
+			for (const {original, candidate} of choices) {
+				if (pid !== id || epoch !== auth.epoch || updatingFromSpotify) break;
+				if (!await replaceTrack(candidate, original)) break;
+				done++;
+			}
+			return done;
+		} finally { repairApplying = false; }
+	}
+	async function replaceTrack(candidate: SongItem, batchTarget?: SongItem): Promise<boolean> {
+		const target = batchTarget ?? replacementTarget;
+		if (!target?.set_video_id || !pl || !editable || moving || preparingMove || updatingFromSpotify || api.isLocalPlaylist(id)) return false;
 		const pid = id, epoch = auth.epoch;
 		const current = () => pid === id && epoch === auth.epoch;
 		moving = true;
@@ -331,6 +352,13 @@
 			// even if the playlist already contains another copy of that video.
 			const details = await api.song(candidate.video_id);
 			if (!current() || details.video_id !== candidate.video_id || details.unavailable) throw new Error(t('plus_repair.candidate_failed'));
+			// A batch must not substitute a row with a candidate the account's player refuses.
+			// This is still a catalog check, not a proof of stream decoding.
+			if (batchTarget) {
+				const probe = await api.repairProbe(candidate.video_id);
+				if (!current() || probe.status !== 'OK') throw new Error(probe.reason ?? t('plus_repair.candidate_failed'));
+			}
+			if (!current() || updatingFromSpotify) throw new Error(t('selection.move_invalid'));
 			added = true; // the request might reach YouTube even if its response is lost
 			if (!await api.addToPlaylist(pid, candidate.video_id, true)) throw new Error(t('plus_repair.candidate_failed'));
 			let fresh = await readMovePage(pid, epoch);
@@ -354,15 +382,20 @@
 			await api.removeFromPlaylist(pid, target.video_id, target.set_video_id);
 			fresh = await verifyStep(pid, epoch, expectedFinal);
 			showSavedMove(pid, fresh);
-			replacementTarget = null;
-			toast.success(t('plus_repair.replaced'));
+			if (!batchTarget) replacementTarget = null;
+			if (!batchTarget) toast.success(t('plus_repair.replaced'));
+			return true;
 		} catch (e) {
 			invalidateCachedPrefix(`playlist:${pid}`);
-			if (!current()) return;
+			if (!current()) return false;
 			moveFailure = t(removed ? 'plus_repair.verify_failed' : added ? 'plus_repair.added_not_replaced' : 'plus_repair.replace_failed', {error:String(e)});
-			replacementTarget = null;
-			try { showSavedMove(pid, await readMovePage(pid,epoch)); } catch { if (current()) await load(pid); }
+			if (!batchTarget) replacementTarget = null;
+			try {
+				const actual = await readMovePage(pid,epoch);
+				if (current()) showSavedMove(pid, actual);
+			} catch { if (current()) await load(pid); }
 			toast.error(moveFailure);
+			return false;
 		} finally { moving = false; }
 	}
 
@@ -395,6 +428,7 @@
 		movePosition = 1;
 		moveFailure = '';
 		replacementTarget = null;
+		repairOpen = false;
 	});
 	// A random song's cover, the hero backdrop when the playlist has no cover of its own.
 	let bgImage = $state<string | null>(null);
@@ -609,7 +643,7 @@
 	// the rendered row indexes would not match `pl.items`. Not gated on `moving`: the rows stay
 	// `select-none` while a move saves, or a press in that window starts a text selection.
 	const canReorder = $derived(
-		editable && !isOnRepeat && sort === 'default' && !desc && !filtering && !resorting && !updatingFromSpotify
+		editable && !isOnRepeat && sort === 'default' && !desc && !filtering && !resorting && !updatingFromSpotify && !repairApplying
 	);
 	// YouTube's own count, which is what the subtitle under the title shows until every page is in.
 	// An upper bound, not a count: it includes rows that never arrive (unavailable, region-blocked).
@@ -1900,6 +1934,13 @@
 				</button>
 			{/if}
 		{/if}
+		{#if !isLocalList && !isOnRepeat}
+			<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+				disabled={moving || repairApplying || updatingFromSpotify} onclick={() => run(() => repairOpen = true)}>
+				<HugeiconsIcon icon={Search01Icon} class="h-4 w-4" />
+				{t('plus_repair.scan')}
+			</button>
+		{/if}
 		{#if editable && (pl?.owned || isLocalList)}
 			<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
 				disabled={updatingFromSpotify || spotifyBusy || moving} onclick={() => run(openSpotifyBinding)}>
@@ -1979,7 +2020,7 @@
 
 {#if replacementTarget}
 	{#key replacementTarget.set_video_id}
-		<PlaylistReplacementDialog original={replacementTarget} onClose={() => replacementTarget = null} replace={replaceTrack} busy={moving} />
+		<PlaylistReplacementDialog original={replacementTarget} onClose={() => replacementTarget = null} replace={async candidate => { await replaceTrack(candidate); }} busy={moving} />
 	{/key}
 {/if}
 
@@ -2000,4 +2041,9 @@
 			</form>
 		</Dialog.Content>
 	</Dialog.Root>
+{/if}
+
+{#if repairOpen}
+	<PlaylistRepairDialog readRows={scanRepairRows} apply={applyRepairBatch} onClose={() => repairOpen = false}
+		editable={editable && !isLocalList && !isLiked} busy={repairApplying || moving} />
 {/if}
