@@ -2877,6 +2877,17 @@ pub async fn import_set_auto(state: St<'_>, playlist_id: String, on: bool) -> Re
     crate::import::set_auto(&state, &playlist_id, on)
 }
 
+/// Bind a Spotify link to a selected existing playlist without touching its rows.
+#[tauri::command]
+pub async fn import_bind_source(state: St<'_>, playlist_id: String, link: String) -> Result<crate::import::SourceInfo, String> {
+    crate::import::bind_source(&state, playlist_id, link).await
+}
+
+#[tauri::command]
+pub async fn import_set_add_only(state: St<'_>, playlist_id: String, on: bool) -> Result<(), String> {
+    crate::import::set_add_only(&state, &playlist_id, on)
+}
+
 /// "Update from Spotify": re-read the playlist's link and apply what changed.
 #[tauri::command]
 pub async fn import_update(

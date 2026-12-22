@@ -229,6 +229,9 @@ jobs:
           cargo test --locked -p innertube --lib greyed_playlist_song_keeps_identity_and_availability
           cargo test --locked -p innertube --lib duplicate_add_is_rejected
           tauri build --bundles nsis,msi --config '{"build":{"beforeBuildCommand":""}}'
+          export PATH="$(cygpath -u "$MPV_DIR"):$PATH"
+          export STATIC_VCRUNTIME=true
+          cargo test --release --locked -p limusic-app --lib import::tests::append_only
       - name: Verify native import table
         shell: pwsh
         run: ./scripts/check-windows-imports.ps1 -Exe target/release/limusic-app.exe

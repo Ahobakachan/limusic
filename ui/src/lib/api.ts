@@ -1236,10 +1236,15 @@ export const importCreate = (options: {
 /** Stops a running import, or puts away a finished one. */
 export const importCancel = () => invoke<void>('import_cancel');
 /** The Spotify link a playlist was imported from, and whether it updates by itself. */
+export interface SpotifySource { url: string; auto: boolean; addOnly: boolean; }
 export const importSource = (playlistId: string) =>
-	invoke<{ url: string; auto: boolean } | null>('import_source', { playlistId });
+	invoke<SpotifySource | null>('import_source', { playlistId });
 export const importSetAuto = (playlistId: string, on: boolean) =>
 	invoke<void>('import_set_auto', { playlistId, on });
+export const importBindSource = (playlistId: string, link: string) =>
+	invoke<SpotifySource>('import_bind_source', { playlistId, link });
+export const importSetAddOnly = (playlistId: string, on: boolean) =>
+	invoke<void>('import_set_add_only', { playlistId, on });
 export const importUpdate = (playlistId: string) =>
 	invoke<ImportSnapshot>('import_update', { playlistId });
 export const importResolve = (link: string) => invoke<ImportResolved>('import_resolve', { link });

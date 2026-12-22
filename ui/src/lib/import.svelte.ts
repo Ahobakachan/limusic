@@ -172,10 +172,13 @@ function updated(s: api.ImportSnapshot) {
 	if (s.phase !== 'done' && s.phase !== 'failed') return;
 	const r = s.results[0];
 	const changed = !!r && (r.added > 0 || r.removed > 0);
+	const unresolved = r?.missing ?? 0;
 	if (s.phase === 'failed') {
 		if (!s.auto) toast.error(importError(s.message));
 	} else {
-		if (changed || !s.auto)
+		if (unresolved && !s.auto)
+			toast(t('import.update_unresolved', { added: r?.added ?? 0, removed: r?.removed ?? 0, missing: unresolved }));
+		else if (changed || !s.auto)
 			toast.success(
 				!changed
 					? t('import.update_none')
@@ -183,7 +186,7 @@ function updated(s: api.ImportSnapshot) {
 						? t('import.auto_update_done', { name: r.name, added: r.added, removed: r.removed })
 						: t('import.update_done', { added: r.added, removed: r.removed })
 			);
-		if (s.update && location.pathname.includes(encodeURIComponent(s.update))) refreshView();
+		if (s.update && (changed || !s.auto) && location.pathname.includes(encodeURIComponent(s.update))) refreshView();
 		if (r?.local) refreshLocalPlaylists();
 	}
 	if (!s.auto) api.importCancel().catch(() => {});

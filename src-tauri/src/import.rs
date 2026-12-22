@@ -437,6 +437,10 @@ async fn before_youtube(state: &AppState, gen: Option<u64>, ask: Ask) -> Result<
         if gen.is_some_and(|g| !alive(g)) {
             return Err(Halt::Cancelled);
         }
+        if let Some(pid) = gen.and_then(|g| with_job(g, |j| j.update_of.clone()).flatten()) {
+            let src = source(state, &pid).ok_or_else(|| Halt::Failed("gone".into()))?;
+            ensure_source_account(state, &pid, &src).map_err(Halt::Failed)?;
+        }
         Ok(())
     };
     check()?;
@@ -960,6 +964,14 @@ pub fn start(state: &Arc<AppState>, picked: Vec<usize>) -> Result<Snapshot, Stri
 }
 
 async fn run_matching(state: Arc<AppState>, gen: u64) {
+    let target = with_job(gen, |j| j.update_of.clone()).flatten();
+    let existing = if let Some(pid) = target.filter(|p| source(&state, p).is_some_and(|s| s.add_only)) {
+        match current_rows(&state, gen, &pid).await {
+            Ok((_, songs)) => songs,
+            Err(h) => return halt(&state, gen, h),
+        }
+    } else { Vec::new() };
+    let by_title = title_index(&existing);
     let todo: Vec<(usize, String, SourceTrack)> = with_job(gen, |j| {
         j.rows
             .iter()
@@ -973,6 +985,10 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
     // Everything already known first, so a re-import fills in at once.
     let mut network = Vec::new();
     for (i, key, track) in todo {
+        if let Some(row) = existing_recording(&track, &by_title) {
+            with_job(gen, |j| j.resolve(i, (Tier::Matched, Some(row.clone()), Vec::new())));
+            continue;
+        }
         match cached(&state, &key) {
             Some(answer) => {
                 with_job(gen, |j| j.resolve(i, answer));
@@ -980,6 +996,8 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
             None => network.push((i, key, track)),
         }
     }
+    drop(by_title);
+    drop(existing);
     emit(&state, gen, true);
 
     let mut failures = 0;
@@ -1234,6 +1252,7 @@ async fn run_create(
                             url: url.clone(),
                             keys: p.keys.clone(),
                             auto,
+                            add_only: true,
                             account: account.clone(),
                             checked: now_secs(),
                         };
@@ -1398,6 +1417,10 @@ struct Source {
     /// Updated by itself in the background ("updating by itself" below).
     #[serde(default)]
     auto: bool,
+    /// Preserve existing rows and their relative order; never remove or reorder.
+    /// Old source records keep their previous mirror behaviour until switched.
+    #[serde(default)]
+    add_only: bool,
     /// The account it is on (`data_sync_id`), for the background check: signed into another one,
     /// the playlist is left alone. `None` for a playlist on this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1439,22 +1462,75 @@ pub fn forget_source(state: &AppState, playlist_id: &str) {
 pub struct SourceInfo {
     url: String,
     auto: bool,
+    add_only: bool,
 }
 
 /// The Spotify link a playlist was imported from, for its "Update from Spotify" chip, and whether
 /// it updates by itself.
 pub fn source_info(state: &AppState, playlist_id: &str) -> Option<SourceInfo> {
-    source(state, playlist_id).map(|s| SourceInfo { url: s.url, auto: s.auto })
+    source(state, playlist_id).filter(|s| source_account_ok(state, playlist_id, s)).map(|s| SourceInfo {
+        url: s.url, auto: s.auto, add_only: s.add_only
+    })
 }
 
-/// Turn updating by itself on or off. Turned on from the playlist's page, the playlist is the
-/// signed-in account's (the page only offers it on one you own), so that is the account noted.
+fn source_account_ok(state: &AppState, playlist_id: &str, src: &Source) -> bool {
+    is_local_playlist(playlist_id)
+        || state.it.is_logged_in() && state.it.data_sync_id() == src.account
+}
+
+fn ensure_source_account(state: &AppState, playlist_id: &str, src: &Source) -> Result<(), String> {
+    if source_account_ok(state, playlist_id, src) { Ok(()) } else { Err("source_account".into()) }
+}
+
+fn ensure_import_idle() -> Result<(), String> {
+    if IMPORT.lock().unwrap().job.as_ref().is_some_and(Job::running) {
+        Err("busy".into())
+    } else { Ok(()) }
+}
+
+/// Bind a link to the playlist explicitly selected by the user, not merely a matching title.
+/// Validate both ends without creating or changing any tracks. The first update compares all rows.
+pub async fn bind_source(state: &Arc<AppState>, playlist_id: String, link: String) -> Result<SourceInfo, String> {
+    ensure_import_idle()?;
+    let (kind, id) = spotify::parse_link(&link).filter(|(k, _)| *k == LinkKind::Playlist).ok_or("not_spotify")?;
+    let account = if is_local_playlist(&playlist_id) {
+        let key = local_id(&playlist_id).ok_or("gone")?;
+        if state.db.local_playlist(key).is_none() { return Err("gone".into()); }
+        None
+    } else {
+        let client = crate::commands::editable_playlist(state, &playlist_id)?;
+        let account = state.it.data_sync_id();
+        let page = state.it.playlist(client, &playlist_id, None).await.map_err(|e| e.to_string())?;
+        if !page.owned { return Err("not_editable".into()); }
+        if !state.it.is_logged_in() || state.it.data_sync_id() != account { return Err("source_account".into()); }
+        account
+    };
+    let src = Source { url: spotify::share_url(kind, &id), keys: Vec::new(), auto: false,
+        add_only: true, account, checked: 0 };
+    // Full validation avoids linking an inaccessible/truncated playlist.
+    read_source(&src).await?;
+    ensure_import_idle()?;
+    ensure_source_account(state, &playlist_id, &src)?;
+    save_source(state, &playlist_id, &src);
+    Ok(SourceInfo { url: src.url, auto: false, add_only: true })
+}
+
+/// Turn background checks on or off without changing the source account or mode.
 pub fn set_auto(state: &AppState, playlist_id: &str, on: bool) -> Result<(), String> {
+    ensure_import_idle()?;
     let mut src = source(state, playlist_id).ok_or("gone")?;
+    ensure_source_account(state, playlist_id, &src)?;
     src.auto = on;
-    if on && !is_local_playlist(playlist_id) {
-        src.account = state.it.data_sync_id();
-    }
+    if on { src.checked = 0; }
+    save_source(state, playlist_id, &src);
+    Ok(())
+}
+
+pub fn set_add_only(state: &AppState, playlist_id: &str, on: bool) -> Result<(), String> {
+    ensure_import_idle()?;
+    let mut src = source(state, playlist_id).ok_or("gone")?;
+    ensure_source_account(state, playlist_id, &src)?;
+    src.add_only = on;
     save_source(state, playlist_id, &src);
     Ok(())
 }
@@ -1510,7 +1586,12 @@ pub async fn update(state: &Arc<AppState>, playlist_id: String) -> Result<Snapsh
         return Err("busy".into());
     }
     let src = source(state, &playlist_id).ok_or("gone")?;
+    ensure_source_account(state, &playlist_id, &src)?;
     let list = read_source(&src).await?;
+    ensure_source_account(state, &playlist_id, &src)?;
+    if !source(state, &playlist_id).is_some_and(|s| s.url == src.url && s.add_only == src.add_only && s.keys == src.keys) {
+        return Err("source_changed".into());
+    }
     let (gen, snapshot) = begin_update(playlist_id, list, false)?;
     tauri::async_runtime::spawn(run_matching(Arc::clone(state), gen));
     Ok(snapshot)
@@ -1540,30 +1621,41 @@ async fn current_rows(
     state: &AppState,
     gen: u64,
     playlist_id: &str,
-) -> Result<Vec<(String, String)>, Halt> {
+) -> Result<(Vec<(String, String)>, Vec<SongItem>), Halt> {
     if is_local_playlist(playlist_id) {
         let key = local_id(playlist_id).ok_or_else(|| Halt::Failed("gone".into()))?;
-        return Ok(local_rows(state, key));
+        let mut rows = Vec::new();
+        let mut songs = Vec::new();
+        for (row, json, _) in state.db.local_playlist_tracks(key) {
+            let parsed = serde_json::from_str::<SongItem>(&json).ok();
+            rows.push((parsed.as_ref().map(|s| s.video_id.clone()).unwrap_or_default(), row.to_string()));
+            songs.extend(parsed);
+        }
+        return Ok((rows, songs));
     }
     let client = metadata_client(state).map_err(Halt::Failed)?;
     // Reads, so paced like the searches, and the same budget.
     before_youtube(state, Some(gen), Ask::Search).await?;
     let page =
         state.it.playlist(client, playlist_id, None).await.map_err(|e| halt_for(state, e))?;
-    let mut out: Vec<(String, String)> = Vec::new();
-    let push = |out: &mut Vec<(String, String)>, items: Vec<SongItem>| {
-        out.extend(items.into_iter().map(|s| (s.video_id, s.set_video_id.unwrap_or_default())))
-    };
-    push(&mut out, page.items);
+    if !page.owned { return Err(Halt::Failed("not_editable".into())); }
+    let mut songs = page.items;
     let mut token = page.continuation;
+    let mut tokens = HashSet::new();
     while let Some(next) = token.take() {
+        if !tokens.insert(next.clone()) { return Err(Halt::Failed("source_changed".into())); }
         before_youtube(state, Some(gen), Ask::Search).await?;
         let more =
             state.it.playlist_continuation(client, &next).await.map_err(|e| halt_for(state, e))?;
-        push(&mut out, more.items);
+        songs.extend(more.items);
         token = more.continuation;
     }
-    Ok(out)
+    let mut handles = HashSet::new();
+    if songs.iter().filter_map(|s| s.set_video_id.as_ref()).any(|h| !handles.insert(h)) {
+        return Err(Halt::Failed("source_changed".into()));
+    }
+    let rows = songs.iter().map(|s| (s.video_id.clone(), s.set_video_id.clone().unwrap_or_default())).collect();
+    Ok((rows, songs))
 }
 
 /// Apply an update: append what is new on Spotify, take out what left it, then put the songs from
@@ -1579,12 +1671,18 @@ async fn run_update(state: Arc<AppState>, gen: u64, playlist_id: String) {
     }) else {
         return;
     };
+    if let Err(e) = ensure_source_account(&state, &playlist_id, &old) {
+        return finish(&state, gen, Phase::Failed, Some(e));
+    }
+    if old.add_only {
+        return run_append_update(state, gen, playlist_id, old, name, new_keys).await;
+    }
     // Same songs in the same order: nothing to ask YouTube.
     if new_keys == old.keys {
         return finish(&state, gen, Phase::Done, None);
     }
     let current = match current_rows(&state, gen, &playlist_id).await {
-        Ok(rows) => rows,
+        Ok((rows, _)) => rows,
         Err(h) => return halt(&state, gen, h),
     };
     let have: HashSet<&str> = current.iter().map(|(v, _)| v.as_str()).collect();
@@ -1645,6 +1743,105 @@ async fn run_update(state: Arc<AppState>, gen: u64, playlist_id: String) {
         removed: remove.len(),
     };
     with_job(gen, |j| j.results.push(result));
+    finish(&state, gen, Phase::Done, None);
+}
+
+/// A conservative duplicate check against a differently uploaded copy already in the destination.
+fn same_recording(src: &SourceTrack, candidate: &SongItem) -> bool {
+    if candidate.unavailable { return false; }
+    let (a, ad) = strip_dressing(&src.title);
+    let (b, bd) = strip_dressing(&candidate.title);
+    let av = versions(&ad);
+    let bv = versions(&bd);
+    let duration_matches = match (src.duration_ms, candidate.duration.as_deref().and_then(secs)) {
+        (Some(ms), Some(seconds)) => (ms as f64 / 1000.0 - seconds).abs() <= 4.0,
+        _ => false,
+    };
+    !src.artists.is_empty() && norm(&a) == norm(&b) && artist_score(&src.artists, candidate) >= 0.99
+        && av == bv && (av.is_empty() || norm(&ad) == norm(&bd)) && duration_matches
+}
+
+fn title_index(songs: &[SongItem]) -> HashMap<String, Vec<&SongItem>> {
+    let mut index: HashMap<String, Vec<&SongItem>> = HashMap::new();
+    for song in songs {
+        index.entry(norm(&strip_dressing(&song.title).0)).or_default().push(song);
+    }
+    index
+}
+
+fn existing_recording<'a>(track: &SourceTrack, index: &HashMap<String, Vec<&'a SongItem>>) -> Option<&'a SongItem> {
+    index.get(&norm(&strip_dressing(&track.title).0))?
+        .iter().copied().find(|r| same_recording(track, r))
+}
+
+/// All matched source rows can be considered, even if they had previously been imported or the
+/// Spotify list hasn't changed. Ambiguous/missing matches are counted, never guessed.
+fn append_candidates(j: &Job, keys: &[String], current: &[SongItem]) -> (Vec<SongItem>, usize) {
+    let mut have: HashSet<String> = current.iter().map(|r| r.video_id.clone()).collect();
+    let by_title = title_index(current);
+    let mut candidates: Vec<SongItem> = Vec::new();
+    let mut unresolved = 0;
+    for key in keys {
+        let Some(row) = j.index.get(key).map(|i| &j.rows[*i]) else { unresolved += 1; continue; };
+        if row.pick.as_ref().is_some_and(|p| have.contains(&p.video_id)) ||
+            existing_recording(&row.track, &by_title).is_some() ||
+            candidates.iter().any(|r| same_recording(&row.track, r)) {
+            continue;
+        }
+        if let Some(p) = row.pick.as_ref().filter(|p| row.tier == Tier::Matched && !p.unavailable) {
+            if have.insert(p.video_id.clone()) { candidates.push(p.clone()); }
+        } else { unresolved += 1; }
+    }
+    (candidates, unresolved)
+}
+
+async fn run_append_update(
+    state: Arc<AppState>, gen: u64, playlist_id: String, old: Source, name: String, keys: Vec<String>,
+) {
+    let (rows, current) = match current_rows(&state, gen, &playlist_id).await {
+        Ok(snapshot) => snapshot,
+        Err(h) => return halt(&state, gen, h),
+    };
+    let Some((add, missing)) = with_job(gen, |j| append_candidates(j, &keys, &current)) else { return; };
+    let local = is_local_playlist(&playlist_id);
+    if !alive(gen) { return; }
+    if let Err(e) = ensure_source_account(&state, &playlist_id, &old) {
+        return finish(&state, gen, Phase::Failed, Some(e));
+    }
+    if !local && rows.len().saturating_add(add.len()) > YTM_PLAYLIST_MAX {
+        return finish(&state, gen, Phase::Failed, Some("playlist_capacity".into()));
+    }
+    let added = if local {
+        // Only append, in a single local DB transaction. Never call apply_local's sorting routine.
+        let result = (|| -> Result<usize, String> {
+            let key = local_id(&playlist_id).ok_or("gone")?;
+            let payload = add.iter().map(|s| {
+                let s = crate::commands::playlist_row(s.clone());
+                serde_json::to_string(&s).map(|json| (s.video_id, json))
+            }).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+            state.db.add_local_playlist_tracks(key, &payload, now_secs())
+                .map(|r| r.into_iter().filter(|b| *b).count()).map_err(|e| e.to_string())
+        })();
+        match result { Ok(n) => n, Err(e) => return finish(&state, gen, Phase::Failed, Some(e)) }
+    } else {
+        let ids = add.iter().map(|p| p.video_id.clone()).collect::<Vec<_>>();
+        let added = match add_all(&state, Some(gen), &playlist_id, &ids).await {
+            Ok(added) => added, Err(h) => return halt(&state, gen, h),
+        };
+        for (v, _) in &added { state.db.add_playlist_track(&playlist_id, v); }
+        added.len()
+    };
+    if let Some(mut src) = source(&state, &playlist_id) {
+        if src.url == old.url && src.add_only && src.account == old.account {
+            src.keys = keys;
+            src.checked = now_secs();
+            save_source(&state, &playlist_id, &src);
+        }
+    }
+    with_job(gen, |j| j.results.push(ListResult {
+        kind: ListKind::Playlist, name, id: playlist_id.clone(), local, added,
+        missing: missing + add.len().saturating_sub(added), removed: 0,
+    }));
     finish(&state, gen, Phase::Done, None);
 }
 
@@ -1880,9 +2077,9 @@ async fn auto_pass(state: &Arc<AppState>) {
         };
         // Switched off, updated by hand or signed into another account while Spotify answered.
         let now = source(state, &playlist_id);
-        if !now.as_ref().is_some_and(|s| s.auto && s.keys == src.keys)
+        if !now.as_ref().is_some_and(|s| s.auto && s.keys == src.keys && s.url == src.url && s.add_only == src.add_only)
             || (!is_local_playlist(&playlist_id) && state.it.data_sync_id() != src.account)
-            || list_keys(&list) == src.keys
+            || (!src.add_only && list_keys(&list) == src.keys)
         {
             continue;
         }
@@ -1996,6 +2193,46 @@ mod tests {
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         let (tier, pick, _) = classify(ranked);
         (tier, pick.map(|p| p.video_id))
+    }
+
+    #[test]
+    fn append_only_skips_existing_and_ambiguous_without_reordering() {
+        let a = src("Song A", &["Artist"], None, Some(180));
+        let b = src("Song B", &["Artist"], None, Some(181));
+        let c = src("Song C", &["Artist"], None, Some(182));
+        let d = src("Song D", &["Artist"], None, Some(183));
+        let mut job = Job::new(1, vec![SourceList {
+            kind: ListKind::Playlist, name: "test".into(), owner: None, cover: None, url: None,
+            tracks: vec![a,b,c,d], skipped: 0, truncated: false,
+        }]);
+        job.resolve(0, (Tier::Matched, Some(song("a_new","Song A","Artist",None,"3:00")), vec![]));
+        job.resolve(1, (Tier::Matched, Some(song("b","Song B","Artist",None,"3:01")), vec![]));
+        job.resolve(2, (Tier::Check, Some(song("c","Song C","Artist",None,"3:02")), vec![]));
+        job.resolve(3, (Tier::Matched, Some(song("d","Song D","Artist",None,"3:03")), vec![]));
+        let current = vec![
+            song("manual","Unrelated","Elsewhere",None,"3:10"),
+            song("a_existing","Song A (Official Audio)","Artist",None,"3:00"),
+            song("b","Song B","Artist",None,"3:01"),
+        ];
+        let (add, unresolved) = append_candidates(&job, &job.lists[0].keys, &current);
+        assert_eq!(add.iter().map(|s| s.video_id.as_str()).collect::<Vec<_>>(), vec!["d"]);
+        assert_eq!(unresolved, 1);
+        assert_eq!(current.iter().map(|s| s.video_id.as_str()).collect::<Vec<_>>(), vec!["manual","a_existing","b"]);
+        let live = song("live","Song A (Live)","Artist",None,"3:00");
+        assert!(!same_recording(&job.rows[0].track, &live));
+        assert!(!same_recording(&job.rows[0].track, &song("long","Song A","Artist",None,"4:00")));
+    }
+
+    #[test]
+    fn append_only_source_is_persisted_and_legacy_mirror_is_preserved() {
+        let mut src: Source = serde_json::from_value(serde_json::json!({
+            "url":"https://open.spotify.com/playlist/abc", "keys":["old"], "auto":true
+        })).unwrap();
+        assert!(!src.add_only);
+        src.add_only = true;
+        let copy: Source = serde_json::from_value(serde_json::to_value(src).unwrap()).unwrap();
+        assert!(copy.auto && copy.add_only);
+        assert_eq!(copy.keys, vec!["old".to_owned()]);
     }
 
     #[test]

@@ -1765,6 +1765,8 @@ pub fn run() {
             commands::import_cancel,
             commands::import_source,
             commands::import_set_auto,
+            commands::import_bind_source,
+            commands::import_set_add_only,
             commands::import_update,
             commands::import_resolve,
             commands::lt_get_state,

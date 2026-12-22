@@ -62,7 +62,8 @@
 	import { rowScroller } from '$lib/rows.svelte';
 	import { restoreTo } from '$lib/scrollrestore';
 	import { t } from '$lib/i18n.svelte';
-	import { imp, updateFromSpotify } from '$lib/import.svelte';
+	import { imp, updateFromSpotify, importError } from '$lib/import.svelte';
+	import * as Dialog from '$lib/components/ui/dialog';
 
 	import {
 		SORTS,
@@ -313,7 +314,7 @@
 	let replacementTarget = $state.raw<SongItem | null>(null);
 	async function replaceTrack(candidate: SongItem) {
 		const target = replacementTarget;
-		if (!target?.set_video_id || !pl || !editable || moving || preparingMove || api.isLocalPlaylist(id)) return;
+		if (!target?.set_video_id || !pl || !editable || moving || preparingMove || updatingFromSpotify || api.isLocalPlaylist(id)) return;
 		const pid = id, epoch = auth.epoch;
 		const current = () => pid === id && epoch === auth.epoch;
 		moving = true;
@@ -451,27 +452,56 @@
 	const isLocalList = $derived(api.isLocalPlaylist(id));
 	// Imported from a Spotify link (#375): the header offers to bring it up to date with Spotify,
 	// and the menu to keep it up to date on its own.
-	let spotify = $state<{ url: string; auto: boolean } | null>(null);
+	let spotify = $state<api.SpotifySource | null>(null);
+	let bindingSpotify = $state(false);
+	let spotifyLink = $state('');
+	let spotifyBusy = $state(false);
+	let spotifyError = $state('');
 	$effect(() => {
 		const pid = id;
+		const epoch = auth.epoch;
 		spotify = null;
-		api
-			.importSource(pid)
-			.then((src) => {
-				if (pid === id) spotify = src;
-			})
-			.catch(() => {});
+		bindingSpotify = false;
+		spotifyError = '';
+		api.importSource(pid).then(src => {
+			if (pid === id && epoch === auth.epoch) spotify = src;
+		}).catch(() => {});
 	});
-	function setAutoUpdate(on: boolean) {
-		// This playlist's record: a failure after navigating away rolls back this one, not the next.
-		const src = spotify;
-		if (!src) return;
-		src.auto = on;
-		api.importSetAuto(id, on).catch((e) => {
-			src.auto = !on;
-			toast.error(String(e));
-		});
+	function openSpotifyBinding() {
+		spotifyLink = spotify?.url ?? '';
+		spotifyError = '';
+		bindingSpotify = true;
 	}
+	async function bindSpotify() {
+		if (!spotifyLink.trim() || spotifyBusy) return;
+		const pid = id, epoch = auth.epoch;
+		spotifyBusy = true; spotifyError = '';
+		try {
+			const source = await api.importBindSource(pid, spotifyLink.trim());
+			if (pid !== id || epoch !== auth.epoch) return;
+			spotify = source;
+			bindingSpotify = false;
+			toast.success(t('import.source_bound'));
+		} catch(e) { if (pid === id && epoch === auth.epoch) spotifyError = importError(e); }
+		finally { spotifyBusy = false; }
+	}
+	async function setAutoUpdate(on: boolean) {
+		const src = spotify;
+		if (!src || spotifyBusy) return;
+		spotifyBusy = true;
+		try { await api.importSetAuto(id, on); src.auto = on; }
+		catch (e) { toast.error(importError(e)); }
+		finally { spotifyBusy = false; }
+	}
+	async function setAddOnly(on: boolean) {
+		const src = spotify;
+		if (!src || spotifyBusy) return;
+		spotifyBusy = true;
+		try { await api.importSetAddOnly(id, on); src.addOnly = on; }
+		catch(e) { toast.error(importError(e)); }
+		finally { spotifyBusy = false; }
+	}
+
 	const updatingFromSpotify = $derived(imp.snapshot?.update === id);
 	// YouTube's auto-built 2x2 collage of the first four tracks. It comes off yt3 with an `=s<size>`
 	// suffix; every cover somebody actually chose (uploaded here, in YTM, or in Studio) arrives as
@@ -579,7 +609,7 @@
 	// the rendered row indexes would not match `pl.items`. Not gated on `moving`: the rows stay
 	// `select-none` while a move saves, or a press in that window starts a text selection.
 	const canReorder = $derived(
-		editable && !isOnRepeat && sort === 'default' && !desc && !filtering && !resorting
+		editable && !isOnRepeat && sort === 'default' && !desc && !filtering && !resorting && !updatingFromSpotify
 	);
 	// YouTube's own count, which is what the subtitle under the title shows until every page is in.
 	// An upper bound, not a count: it includes rows that never arrive (unavailable, region-blocked).
@@ -1490,11 +1520,11 @@
 							<button
 								class="flex cursor-pointer items-center gap-1.5 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary transition-colors hover:bg-primary/25 disabled:cursor-default disabled:opacity-60"
 								title={t('import.update_tooltip')}
-								disabled={updatingFromSpotify}
+								disabled={updatingFromSpotify || moving || spotifyBusy}
 								onclick={() => updateFromSpotify(id)}
 							>
 								<HugeiconsIcon icon={SpotifyIcon} class="h-3 w-3" />
-								<span>{t('import.from_spotify')}</span>
+								<span>{t(spotify.addOnly ? 'import.append_only' : 'import.from_spotify')}</span>
 								<span class="opacity-70">{updatingFromSpotify ? t('import.updating') : t('import.update')}</span>
 							</button>
 						{/if}
@@ -1669,7 +1699,7 @@
 										song={item}
 										{selection}
 										selectionKey={selection.visibleKeys[n]}
-										onReplace={editable && !api.isLocalPlaylist(id) && item.set_video_id ? () => { if (!moving && !preparingMove) replacementTarget = item; } : undefined}
+										onReplace={editable && !api.isLocalPlaylist(id) && item.set_video_id ? () => { if (!moving && !preparingMove && !updatingFromSpotify) replacementTarget = item; } : undefined}
 										reorderable={rowDraggable(n)}
 										externalGesture={true}
 										index={n}
@@ -1870,12 +1900,23 @@
 				</button>
 			{/if}
 		{/if}
-		{#if spotify && (pl?.owned || isLocalList)}
-			<label class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10">
+		{#if editable && (pl?.owned || isLocalList)}
+			<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+				disabled={updatingFromSpotify || spotifyBusy || moving} onclick={() => run(openSpotifyBinding)}>
 				<HugeiconsIcon icon={SpotifyIcon} class="h-4 w-4" />
-				<span class="flex-1">{t('import.keep_updated')}</span>
-				<Switch size="sm" checked={spotify.auto} onCheckedChange={setAutoUpdate} />
-			</label>
+				{t(spotify ? 'import.change_source' : 'import.bind_source')}
+			</button>
+			{#if spotify}
+				<label class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10">
+					<span class="flex-1">{t('import.keep_updated')}</span>
+					<Switch size="sm" checked={spotify.auto} disabled={updatingFromSpotify || spotifyBusy} onCheckedChange={setAutoUpdate} />
+				</label>
+				<label class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10">
+					<span class="flex-1">{t('import.append_only')}</span>
+					<Switch size="sm" checked={spotify.addOnly} disabled={updatingFromSpotify || spotifyBusy} onCheckedChange={setAddOnly} />
+				</label>
+				<p class="max-w-64 px-2 pb-1 text-xs text-muted-foreground">{t(spotify.addOnly ? 'import.append_description' : 'import.mirror_description')}</p>
+			{/if}
 		{/if}
 		{#if editable}
 			<button
@@ -1940,4 +1981,23 @@
 	{#key replacementTarget.set_video_id}
 		<PlaylistReplacementDialog original={replacementTarget} onClose={() => replacementTarget = null} replace={replaceTrack} busy={moving} />
 	{/key}
+{/if}
+
+{#if bindingSpotify}
+	<Dialog.Root open onOpenChange={open => { if (!open && !spotifyBusy) bindingSpotify = false; }}>
+		<Dialog.Content class="sm:max-w-md">
+			<Dialog.Header>
+				<Dialog.Title>{t('import.bind_source')}</Dialog.Title>
+				<Dialog.Description>{t('import.bind_description')}</Dialog.Description>
+			</Dialog.Header>
+			<form class="space-y-3" onsubmit={e => { e.preventDefault(); void bindSpotify(); }}>
+				<input class="w-full rounded-md border bg-background px-3 py-2" aria-label={t('import.spotify_link')} placeholder="https://open.spotify.com/playlist/…" bind:value={spotifyLink} disabled={spotifyBusy} />
+				{#if spotifyError}<p role="alert" class="text-sm text-destructive">{spotifyError}</p>{/if}
+				<Dialog.Footer>
+					<Button type="button" variant="outline" onclick={() => bindingSpotify = false} disabled={spotifyBusy}>{t('common.close')}</Button>
+					<Button type="submit" disabled={!spotifyLink.trim() || spotifyBusy}>{t(spotifyBusy ? 'common.loading' : 'import.bind_source')}</Button>
+				</Dialog.Footer>
+			</form>
+		</Dialog.Content>
+	</Dialog.Root>
 {/if}

@@ -2179,6 +2179,16 @@
 		"switched_to": "Switched to {name}"
 	},
 	"import": {
+		"bind_source": "Link Spotify playlist",
+		"change_source": "Change Spotify source",
+		"bind_description": "Paste a public Spotify playlist link. Linking does not create another playlist or modify its tracks. Click Update afterwards.",
+		"spotify_link": "Spotify playlist link",
+		"source_bound": "Source linked. You can now update the playlist.",
+		"append_only": "Only add missing tracks",
+		"append_description": "Existing tracks are never removed or reordered. Each update checks the entire list.",
+		"mirror_description": "Warning: syncing may remove tracks removed from Spotify and change their order.",
+		"update_unresolved": "Added: {added}, removed: {removed}. Unresolved or skipped: {missing}.",
+
 		"button": "Import",
 		"button_tooltip": "Import playlists from Spotify",
 		"title": "Import from Spotify",
@@ -2271,6 +2281,9 @@
 		"nudge_title": "Coming from Spotify?",
 		"nudge_desc": "Bring your playlists and Liked Songs over in a few clicks.",
 		"errors": {
+			"source_account": "This source belongs to a different YouTube Music account.",
+			"source_changed": "The source or playlist changed. Try updating again.",
+			"playlist_capacity": "Not enough room in the YouTube Music playlist.",
 			"not_spotify": "That isn’t a Spotify playlist or album link.",
 			"private": "That playlist is private, so it can’t be imported from a link. Request your Spotify data below to bring it over.",
 			"not_a_list": "That links a song or an artist. Paste a playlist or an album.",
