@@ -136,8 +136,13 @@
 		"lyrics_hint": "Lyrics. Karaoke is on, and its switch is at the bottom of the lyrics."
 	},
 	"selection": {
+		"move_manual_required": "Switch the playlist to manual order in YouTube Music before moving tracks.",
+		"move_stale": "The account order changed. Try again after reloading.",
+		"move_saved": "Playlist order saved and verified.",
+		"move_restored": "Move failed; the original order has been restored. {error}",
+		"move_not_started": "No tracks were moved. {error}",
 		"move_not_confirmed": "The saved order could not be confirmed. Reloaded the actual playlist order.",
-		"drag_handle": "Drag to reorder",
+		"drag_handle": "Drag anywhere on the track row",
 		"move_load_all": "Load all to move tracks",
 		"move_position": "Move to position",
 		"move_saving": "Saving order…",

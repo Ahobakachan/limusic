@@ -102,3 +102,37 @@ export function orderReadbackStatus(
 	if (expectedComplete && (actual.length !== expected.length || hasMore)) return 'different';
 	return 'match';
 }
+
+export type PlaylistMove = { id: string; before: string | null };
+
+export function applyPlaylistMove<T extends { set_video_id?: string }>(items: T[], step: PlaylistMove): T[] {
+	const from = items.findIndex(r => r.set_video_id === step.id);
+	const to = step.before === null ? items.length : items.findIndex(r => r.set_video_id === step.before);
+	if (from < 0 || to < 0 || step.id === step.before) throw new Error('Invalid playlist occurrence');
+	return reorder(items, from, to);
+}
+
+/** Restore only our selected occurrences; never undo an unrelated addition, removal or move. */
+export function planRestoreOrder<T extends { set_video_id?: string }>(
+	current: T[], original: T[], selected: ReadonlySet<string>
+): PlaylistMove[] | null {
+	const a = current.map(r => r.set_video_id), b = original.map(r => r.set_video_id);
+	const originalIds = new Set(b);
+	if (a.length !== b.length || a.some(id => !id) || b.some(id => !id) ||
+		new Set(a).size !== a.length || originalIds.size !== b.length ||
+		a.some(id => !originalIds.has(id))) return null;
+	const outside = (ids: (string | undefined)[]) => ids.filter(id => !selected.has(id!));
+	const x = outside(a), y = outside(b);
+	if (x.some((id, i) => id !== y[i])) return null;
+	let working = current;
+	const moves: PlaylistMove[] = [];
+	for (let i = b.length - 1; i >= 0; i--) {
+		const id = b[i]!;
+		if (!selected.has(id)) continue;
+		const step = { id, before: b[i + 1] ?? null };
+		const next = applyPlaylistMove(working, step);
+		if (next !== working) moves.push(step);
+		working = next;
+	}
+	return working.every((r,i) => r.set_video_id === b[i]) ? moves : null;
+}

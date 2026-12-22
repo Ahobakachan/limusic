@@ -54,6 +54,7 @@
 		selection,
 		selectionKey,
 		reorderable = false,
+		externalGesture = false,
 		lazy = false,
 		trailing
 	}: {
@@ -102,8 +103,9 @@
 		/** Optional list-owned selection; the key identifies this occurrence, not the song. */
 		selection?: TrackSelection;
 		selectionKey?: string;
-		/** Dedicated reorder handle, keeping the title/cover free for a hold. */
+		/** Show the reorder affordance; the playlist owns the whole-row gesture. */
 		reorderable?: boolean;
+		externalGesture?: boolean;
 		/**
 		 * For a list that mounts every row it has and grows without bound (Library ▸ Songs, Local
 		 * music, History, all three paginated by an IntersectionObserver): lets the browser skip the
@@ -164,7 +166,7 @@
 	function armLongPress() {
 		const owner = selection;
 		const key = selectionKey;
-		if (!owner || key === undefined || owner.active) return;
+		if (externalGesture || !owner || key === undefined || owner.active) return;
 		return () => {
 			if (selection !== owner || selectionKey !== key || owner.active) return false;
 			owner.enter();
@@ -324,8 +326,6 @@
 		<div class="flex min-w-0 shrink-0 items-center gap-3">
 			{#if index !== undefined}
 				<span
-					draggable={reorderable}
-					data-reorder-handle={reorderable ? 'true' : undefined}
 					title={reorderable ? t('selection.drag_handle') : undefined}
 					class="relative w-5 shrink-0 text-center text-xs {reorderable ? 'cursor-grab active:cursor-grabbing' : ''} {active
 						? 'text-primary'

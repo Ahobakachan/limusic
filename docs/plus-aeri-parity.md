@@ -32,3 +32,8 @@ No remote YouTube mutations occur in the metadata milestone. A change to the ori
 - Single and group moves read the manual playlist order back from YouTube before caching it as saved. Explicit failures or mismatched readback trigger a reload; manual order is remembered on reopening.
 - The metadata editor supports multiple independent artist credits, each with its own artist search and channel binding. Old single-artist overrides remain compatible; credits are local display metadata.
 - Automated frontend checks cover gesture cancellation, release click suppression, readback and independent artist links. Native Windows WebView and signed-in YouTube playlist persistence still require smoke testing.
+
+## Whole-row playlist gesture and guarded moves
+- Playlist mouse gestures are handled on the stable scrolling container, independent of native WebView drag events and row virtualization. Holding mouse still selects; moving it beyond 6 px drags the single row or selected group. Playback and actual action controls keep their normal click behavior. The full row is a drag source, not only the track number.
+- Before a move, fetch the account's complete manual order and compare the loaded prefix/snapshot. For YouTube, use individual move writes with readback between them; the local DB retains its atomic group transaction. On failure, verify and attempt to restore the prior order only when unrelated occurrences have not changed. A visible error remains until dismissed; failed recovery is never reported as success.
+- A large remote group can take longer because of the verification requests. Native WebView and signed-in YouTube smoke tests remain pending.

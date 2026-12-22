@@ -104,3 +104,22 @@ ok(orderReadbackStatus(end, end, false, true) === 'match', 'complete saved order
 ok(orderReadbackStatus(end.slice(0, 2), end, false, false) === 'match', 'known partial order matches');
 ok(orderReadbackStatus([song('a','1'), song('a','2')], [song('a','2'), song('a','1')], false, true) === 'different', 'duplicate occurrences verified separately');
 ok(orderReadbackStatus(end, end.slice(0,2), false, true) === 'different', 'missing rows not accepted');
+
+import { applyPlaylistMove, planRestoreOrder } from './reorder.ts';
+for (let mask = 1; mask < 1 << repeated.length; mask++) {
+	const selected = new Set(repeated.filter((_, i) => mask & (1 << i)).map(r => r.set_video_id!));
+	for (let boundary = 0; boundary <= repeated.length; boundary++) {
+		const plan = planGroupMove(repeated, selected, boundary)!;
+		let working = repeated;
+		for (const step of plan.moves) {
+			working = applyPlaylistMove(working, step);
+			const restore = planRestoreOrder(working, repeated, selected);
+			ok(restore !== null, 'can restore each interrupted group move');
+			const restored = restore!.reduce(applyPlaylistMove, working);
+			ok(restored.every((row,i) => row === repeated[i]), 'restores exact original after partial edit');
+		}
+	}
+}
+ok(planRestoreOrder([items[0],items[2],items[1],items[3]], items, new Set(['sv_a'])) === null, 'rollback refuses unrelated reorder');
+ok(planRestoreOrder(items.slice(1), items, new Set(['sv_a'])) === null, 'rollback refuses removal');
+console.log('ok: rollback checks');

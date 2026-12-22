@@ -50,8 +50,8 @@
 	import * as api from '$lib/api';
 	import { ON_REPEAT_ID } from '$lib/api';
 	import type { BrowseItem, PlaylistPage, SongItem } from '$lib/api';
-	import { dragScroll, PLAYLIST_ROW_MIME } from '$lib/dnd';
-	import { canDropAt, reorder, successorId, planGroupMove, groupPositionBoundary, canDropGroupAt, orderReadbackStatus } from '$lib/reorder';
+	import { playlistGesture, type RowPress } from '$lib/playlist-gesture';
+	import { canDropAt, planGroupMove, groupPositionBoundary, canDropGroupAt, orderReadbackStatus, applyPlaylistMove, planRestoreOrder, type PlaylistMove } from '$lib/reorder';
 	import { getCached, putCached, invalidateCachedPrefix } from '$lib/pagecache';
 	import { thumb } from '$lib/thumb';
 	import { appearance } from '$lib/theme.svelte';
@@ -144,99 +144,169 @@
 
 	function rowDraggable(n: number) {
 		return canReorder && !moving && !preparingMove && !!shown[n]?.set_video_id &&
-			(!selection.active || (!pl?.continuation && selection.has(selection.visibleKeys[n]) &&
+			(!selection.active || (selection.has(selection.visibleKeys[n]) &&
 				!selection.pending && !selection.hidden && !selection.selectingAll));
 	}
 
-	function onDragStart(e: DragEvent, n: number) {
-		// A child's drag bubbles here too (the cover art is a native image drag), so check the row
-		// is reorderable at all, not just `draggable`: with a filter or a sort, `n` is not an index
-		// into `pl.items`.
-		if (!e.dataTransfer || !rowDraggable(n) ||
-			(!selection.active && !(e.target instanceof Element && e.target.closest('[data-reorder-handle="true"]')))) { e.preventDefault(); return; }
-		if (selection.active) {
-			const ids = selectedIds();
-			if (!ids || !ids.has(shown[n].set_video_id!)) { e.preventDefault(); return; }
-			dragIds = ids;
-		} else dragIds = new Set();
-		e.dataTransfer.setData(PLAYLIST_ROW_MIME, String(n));
-		e.dataTransfer.effectAllowed = 'move';
-		dragFrom = n;
+	function armRow(n: number): RowPress | undefined {
+		const item = shown[n];
+		const key = selection.visibleKeys[n];
+		if (!item || key === undefined || moving || preparingMove) return;
+		const pid = id, epoch = auth.epoch;
+		const current = () => pid === id && epoch === auth.epoch;
+		return {
+			hold() {
+				if (!current() || selection.active || selection.visibleKeys[n] !== key) return false;
+				selection.enter();
+				if (!selection.has(key)) selection.toggle(key);
+				return true;
+			},
+			beginDrag() {
+				if (!current() || !rowDraggable(n) || selection.visibleKeys[n] !== key || shown[n]?.set_video_id !== item.set_video_id) return false;
+				const ids = selection.active ? selectedIds() : new Set<string>();
+				if (!ids || (selection.active && !ids.has(item.set_video_id!))) return false;
+				dragIds = ids;
+				dragFrom = n;
+				return true;
+			},
+			aim(x, y) {
+				if (!current() || dragFrom === null || !scrollerEl) { dropAt = null; return; }
+				const box = scrollerEl.getBoundingClientRect();
+				const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-playlist-index]');
+				if (!row || !scrollerEl.contains(row) || x < box.left || x > box.right || y < box.top || y > box.bottom) {
+					dropAt = null; return;
+				}
+				const r = row.getBoundingClientRect();
+				const target = Number(row.dataset.playlistIndex) + (y < r.top + r.height / 2 ? 0 : 1);
+				const valid = canReorder && (dragIds.size
+					? canDropGroupAt(shown, dragIds, target, !!pl?.continuation)
+					: canDropAt(target, shown, !!pl?.continuation));
+				dropAt = valid ? target : null;
+			},
+			drop() {
+				if (current() && dragFrom !== null && dropAt !== null) {
+					if (dragIds.size) void moveGroup(dragIds, dropAt);
+					else if (canReorder) void moveTrack(dragFrom, dropAt);
+				}
+				clearDrag();
+			},
+			cancel: clearDrag
+		};
 	}
 
-	function onDragOver(e: DragEvent, n: number) {
-		if (dragFrom === null || !e.dataTransfer?.types.includes(PLAYLIST_ROW_MIME)) return;
-		e.preventDefault();
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		const target = e.clientY < r.top + r.height / 2 ? n : n + 1;
-		const valid = canReorder && (dragIds.size
-			? !pl?.continuation && canDropGroupAt(shown, dragIds, target, false)
-			: canDropAt(target, shown, !!pl?.continuation));
-		e.dataTransfer.dropEffect = valid ? 'move' : 'none';
-		if (valid) {
-			dropAt = target;
-		} else {
-			dropAt = null;
+	// Read the account order, not an optimistic cache or an explicit alternate sort.
+	async function readMovePage(pid: string, epoch: number): Promise<PlaylistPage> {
+		const check = () => { if (epoch !== auth.epoch || pid !== id) throw new Error(t('selection.move_invalid')); };
+		check();
+		let fresh = await api.getPlaylist(pid);
+		check();
+		if (fresh.sortMenu && fresh.sortMenu.selected !== 'default')
+			throw new Error(t('selection.move_manual_required'));
+		const tokens = new Set<string>();
+		const total = subtitleCount(fresh.subtitle);
+		while (fresh.continuation) {
+			check();
+			const token = fresh.continuation;
+			if (tokens.has(token)) throw new Error(t('selection.move_not_confirmed'));
+			tokens.add(token);
+			const more = await api.getPlaylistMore(token, total);
+			fresh = { ...fresh, items: [...fresh.items, ...more.items], continuation: more.continuation };
 		}
+		check();
+		return fresh;
 	}
 
-	function onDrop(e: DragEvent) {
-		e.preventDefault();
-		if (dragFrom !== null && dropAt !== null) {
-			if (dragIds.size) void moveGroup(dragIds, dropAt);
-			else if (canReorder) void moveTrack(dragFrom, dropAt);
-		}
-		clearDrag();
+	function sameOrder(a: SongItem[], b: SongItem[]) {
+		return orderReadbackStatus(a, b, false, true) === 'match';
 	}
 
-	// Read the actual saved order back from the account (or local DB). Never persist a speculative
-	// order in the page cache: a 200 response may have applied nothing. A retry is read-only.
-	async function confirmMovedOrder(pid: string, epoch: number, expected: SongItem[], complete: boolean) {
-		for (let attempt = 0; attempt < 2; attempt++) {
-			if (attempt) await new Promise(resolve => setTimeout(resolve, 750));
-			if (epoch !== auth.epoch || pid !== id) return;
-			let fresh = await api.getPlaylist(pid, 'default', false);
-			const tokens = new Set<string>();
-			while (orderReadbackStatus(expected, fresh.items, !!fresh.continuation, complete) === 'more') {
-				if (epoch !== auth.epoch || pid !== id) return;
-				const token = fresh.continuation!;
-				if (tokens.has(token)) break;
-				tokens.add(token);
-				const more = await api.getPlaylistMore(token);
-				fresh = { ...fresh, items: [...fresh.items, ...more.items], continuation: more.continuation };
-			}
-			if (epoch !== auth.epoch || pid !== id) return;
-			if (orderReadbackStatus(expected, fresh.items, !!fresh.continuation, complete) === 'match') {
-				pl = fresh;
-				// Reopen using the very same manual-order query we just verified.
-				rememberSort(pid, false);
-				cacheCurrent();
-				return;
-			}
+	async function verifyStep(pid: string, epoch: number, expected: SongItem[]) {
+		let fresh = await readMovePage(pid, epoch);
+		if (!sameOrder(expected, fresh.items)) {
+			await new Promise(resolve => setTimeout(resolve, 750));
+			fresh = await readMovePage(pid, epoch);
 		}
-		throw new Error(t('selection.move_not_confirmed'));
+		if (!sameOrder(expected, fresh.items)) throw new Error(t('selection.move_not_confirmed'));
+		return fresh;
+	}
+
+	async function writeSteps(pid: string, epoch: number, fresh: PlaylistPage, steps: PlaylistMove[]) {
+		for (const step of steps) {
+			if (pid !== id || epoch !== auth.epoch) throw new Error(t('selection.move_invalid'));
+			const expected = applyPlaylistMove(fresh.items, step);
+			await api.moveInPlaylist(pid, step.id, step.before);
+			fresh = await verifyStep(pid, epoch, expected);
+		}
+		return fresh;
+	}
+
+	let moveFailure = $state('');
+	function showSavedMove(pid: string, fresh: PlaylistPage) {
+		invalidateCachedPrefix(`playlist:${pid}`);
+		pl = fresh;
+		// The actual account's manual order is authoritative on the next launch.
+		rememberSort(pid, true);
+		cacheCurrent();
 	}
 
 	async function moveGroup(ids: ReadonlySet<string>, boundary: number) {
-		if (!pl || !canReorder || moving || preparingMove || pl.continuation) return;
-		const plan = planGroupMove(pl.items, ids, boundary);
-		if (!plan) { toast.error(t('selection.move_invalid')); return; }
-		if (!plan.moves.length) return;
-		const pid = id;
-		const epoch = auth.epoch;
+		if (!pl || !canReorder || moving || preparingMove) return;
+		const snapshot = pl.items;
+		const snapshotComplete = !pl.continuation;
+		const pid = id, epoch = auth.epoch;
 		const local = api.isLocalPlaylist(pid);
+		let original: PlaylistPage | undefined;
+		let wrote = false;
 		moving = true;
+		moveFailure = '';
 		try {
-			await api.moveManyInPlaylist(pid, plan.moves.map(({ id, before }) => [id, before]));
-			invalidateCachedPrefix(`playlist:${pid}`);
-			await confirmMovedOrder(pid, epoch, plan.items, true);
-			if (local) refreshLocalPlaylists();
+			// Preflight against the real, complete account order. The loaded prefix must still
+			// match the gesture snapshot, otherwise its numeric boundary is stale.
+			original = await readMovePage(pid, epoch);
+			if (orderReadbackStatus(snapshot, original.items, false, snapshotComplete) !== 'match')
+				throw new Error(t('selection.move_stale'));
+			const plan = planGroupMove(original.items, ids, boundary);
+			if (!plan) throw new Error(t('selection.move_invalid'));
+			if (!plan.moves.length) { showSavedMove(pid, original); return; }
+			wrote = true;
+			let saved: PlaylistPage;
+			if (local) {
+				await api.moveManyInPlaylist(pid, plan.moves.map(({ id, before }) => [id, before]));
+				saved = await verifyStep(pid, epoch, plan.items);
+			} else {
+				// Batch edits are not assumed atomic or sequential on YouTube. Confirm each
+				// individual mutation before proceeding to its dependent successor.
+				saved = await writeSteps(pid, epoch, original, plan.moves);
+			}
+			showSavedMove(pid, saved);
+			toast.success(t('selection.move_saved'));
 		} catch (e) {
+			if (pid !== id || epoch !== auth.epoch) return;
 			invalidateCachedPrefix(`playlist:${pid}`);
-			if (pid === id && epoch === auth.epoch) { selection.exit(); await load(pid); }
+			let recovered = false;
+			try {
+				let actual = await readMovePage(pid, epoch);
+				if (wrote && original) {
+					const restore = planRestoreOrder(actual.items, original.items, ids);
+					if (restore) {
+						actual = await writeSteps(pid, epoch, actual, restore);
+						recovered = sameOrder(original.items, actual.items);
+					}
+				}
+				if (pid !== id || epoch !== auth.epoch) return;
+				showSavedMove(pid, actual);
+			} catch {
+				// A refused or interrupted rollback is not success. Reload actual account state.
+				if (pid !== id || epoch !== auth.epoch) return;
+				await load(pid);
+			}
+			if (pid !== id || epoch !== auth.epoch) return;
+			moveFailure = t(recovered ? 'selection.move_restored' : wrote ? 'selection.move_partial' : 'selection.move_not_started', { error: String(e) });
+			toast.error(moveFailure);
+		} finally {
 			if (local) refreshLocalPlaylists();
-			toast.error(t('selection.move_partial', { error: String(e) }));
-		} finally { moving = false; }
+			moving = false;
+		}
 	}
 
 	async function prepareGroupMove() {
@@ -257,27 +327,8 @@
 	}
 
 	async function moveTrack(from: number, to: number) {
-		if (!pl || moving) return;
-		const prev = pl.items;
-		const next = reorder(prev, from, to);
-		if (next === prev) return;
-		const pid = id;
-		const epoch = auth.epoch;
-		const complete = !pl.continuation;
-		const moved = prev[from];
-		const before = successorId(prev, from, to);
-		const local = api.isLocalPlaylist(pid);
-		moving = true;
-		try {
-			await api.moveInPlaylist(pid, moved.set_video_id!, before);
-			invalidateCachedPrefix(`playlist:${pid}`);
-			await confirmMovedOrder(pid, epoch, next, complete);
-			if (local) refreshLocalPlaylists();
-		} catch (e) {
-			invalidateCachedPrefix(`playlist:${pid}`);
-			if (pid === id && epoch === auth.epoch) await load(pid);
-			toast.error(t('selection.move_partial', { error: String(e) }));
-		} finally { moving = false; }
+		const occurrence = pl?.items[from]?.set_video_id;
+		if (occurrence) await moveGroup(new Set([occurrence]), to);
 	}
 
 	$effect(() => {
@@ -285,6 +336,7 @@
 		auth.epoch;
 		clearDrag();
 		movePosition = 1;
+		moveFailure = '';
 	});
 	// A random song's cover, the hero backdrop when the playlist has no cover of its own.
 	let bgImage = $state<string | null>(null);
@@ -1310,15 +1362,16 @@
 	}
 </script>
 
-<svelte:window
-	ondragend={() => {
-		// A drag cancelled with Esc never reaches `drop`, so window `dragend` cleans up state.
-		clearDrag();
-	}}
-/>
-
 <!-- relative: the Now playing pill floats over the bottom of the scroller. -->
 <div class="relative flex h-full flex-col">
+	{#if moveFailure}
+		<div role="alert" class="m-2 flex shrink-0 items-start justify-between gap-3 rounded-lg border border-destructive/50 p-3 text-sm">
+			<span>{moveFailure}</span>
+			<button class="shrink-0 underline" onclick={() => moveFailure = ''}>{t('common.close')}</button>
+		</div>
+	{/if}
+	{#if moving}<p role="status" class="shrink-0 px-3 py-1 text-sm text-muted-foreground">{t('selection.move_saving')}</p>{/if}
+
 	{#if loading}
 		<div class="flex flex-1 items-center justify-center"><LimusicLoader /></div>
 	{:else if error}
@@ -1331,7 +1384,7 @@
 			bind:this={scrollerEl}
 			class="content-in min-h-0 flex-1 overflow-y-auto pb-12"
 			{@attach sc.attach}
-			{@attach (node) => dragScroll(node, PLAYLIST_ROW_MIME)}
+			{@attach (node) => playlistGesture(node, armRow)}
 		>
 			<div class="relative flex min-h-[38vh] shrink-0 items-end gap-6 overflow-hidden p-6">
 				<!-- The backdrop and its fade share one layer (`art-wash` on the wrapper): see HomeHero. -->
@@ -1548,10 +1601,7 @@
 								<div
 									role="listitem"
 									class="relative {canReorder ? 'select-none' : ''} {dragFrom === n || (item.set_video_id && dragIds.has(item.set_video_id)) ? 'opacity-40' : ''}"
-									draggable={selection.active && rowDraggable(n)}
-									ondragstart={(e) => onDragStart(e, n)}
-									ondragover={(e) => onDragOver(e, n)}
-									ondrop={onDrop}
+									data-playlist-index={n}
 									data-row
 								>
 									{#if dropAt === n}
@@ -1568,6 +1618,7 @@
 										{selection}
 										selectionKey={selection.visibleKeys[n]}
 										reorderable={rowDraggable(n)}
+										externalGesture={true}
 										index={n}
 										columns={cols}
 										active={item.video_id === nowId}
