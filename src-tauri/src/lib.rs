@@ -1763,6 +1763,7 @@ pub fn run() {
             commands::subscribe,
             commands::import_read,
             commands::import_read_file,
+            commands::upload_music_file,
             commands::import_start,
             commands::import_status,
             commands::import_rows,

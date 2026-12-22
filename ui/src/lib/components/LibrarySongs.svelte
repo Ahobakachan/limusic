@@ -31,6 +31,7 @@
 		songLibraryRemoval
 	} from '$lib/player.svelte';
 	import { t } from '$lib/i18n.svelte';
+	import { openMusicUpload } from '$lib/music-upload.svelte';
 
 	// The same tab, pointed at a different browse id: Library ▸ Songs by default, or the tracks the
 	// user uploaded to YouTube Music themselves. Both browse like a headerless playlist and page the
@@ -274,6 +275,10 @@
 					{line}
 				</p>
 				<div class="mt-3 flex flex-wrap items-center gap-2">
+					{#if uploads}
+						<Button onclick={() => openMusicUpload()}><HugeiconsIcon icon={CloudUploadIcon} class="h-4 w-4" /> {t('plus_upload.title')}</Button>
+						<Button variant="outline" onclick={load}>{t('plus_repair.rescan')}</Button>
+					{/if}
 					<Button class="gap-2 rounded-full" disabled={!songs.length} onclick={() => play(null, true)}>
 						<HugeiconsIcon icon={ShuffleIcon} class="h-4 w-4" /> {t('common.shuffle_all')}
 					</Button>

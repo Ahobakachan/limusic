@@ -10,6 +10,7 @@
 	import { thumb } from '$lib/thumb';
 	import { t } from '$lib/i18n.svelte';
 	import { auth } from '$lib/player.svelte';
+	import { openMusicUpload } from '$lib/music-upload.svelte';
 
 	let { original, onClose, replace, busy }: {
 		original: SongItem; onClose: () => void;
@@ -86,6 +87,7 @@
 		{#if auth.account?.signedIn}
 			<div class="flex flex-wrap gap-2">
 				<Button size="sm" variant="outline" disabled={busy || loading} onclick={() => loadUploads()}>{t('plus_repair.my_uploads')}</Button>
+				<Button size="sm" variant="outline" disabled={busy} onclick={() => openMusicUpload()}>{t('plus_upload.title')}</Button>
 				<Button size="sm" variant="ghost" disabled={busy} onclick={() => api.openExternal('https://music.youtube.com/').catch(e => error=String(e))}>{t('plus_repair.upload_web')}</Button>
 			</div>
 			{#if source === 'uploads'}<p class="text-xs text-muted-foreground">{t('plus_repair.upload_web_hint')}</p>{/if}

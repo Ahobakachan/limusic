@@ -2835,6 +2835,26 @@ pub async fn import_read_file(
     crate::import::read_file(bytes, &name)
 }
 
+/// An explicitly approved audio file, supplied by the file picker or HTML5 drop. The original
+/// is never edited. Limit each request and serialize transfers; do not retry an uncertain upload.
+#[tauri::command]
+pub async fn upload_music_file(state: St<'_>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    static UPLOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = UPLOAD.try_lock().map_err(|_| "Another music upload is active.".to_owned())?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("unreadable".into()); };
+    let name = request.headers().get("x-file-name").and_then(|v| v.to_str().ok())
+        .and_then(|v| urlencoding::decode(v).ok()).map(|v| v.into_owned()).unwrap_or_default();
+    if bytes.is_empty() || bytes.len() > 300 * 1024 * 1024 {
+        return Err("Audio must be nonempty and at most 300 MB.".into());
+    }
+    if name.is_empty() || name.len() > 1024 || name.chars().any(|c| c.is_control() || c == '/' || c == '\\') ||
+        !name.rsplit_once('.').is_some_and(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "mp3" | "flac" | "m4a" | "ogg" | "wma")) {
+        return Err("Unsupported music file.".into());
+    }
+    let client = metadata_client(&state)?;
+    state.it.upload_music(client, &name, bytes.clone()).await.map_err(|e| e.to_string())
+}
+
 /// Start matching the lists picked out of the last read (their indices in its preview).
 #[tauri::command]
 pub async fn import_start(

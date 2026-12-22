@@ -1226,6 +1226,9 @@ export const importReadFile = async (file: File) =>
 	invoke<ImportPreview>('import_read_file', new Uint8Array(await file.arrayBuffer()), {
 		headers: { 'x-file-name': encodeURIComponent(file.name) }
 	});
+/** Upload explicit file bytes from a user drop/chooser, never a path or remote URL. */
+export const uploadMusicBytes = (fileName: string, bytes: Uint8Array) =>
+	invoke<void>('upload_music_file', bytes, { headers: { 'x-file-name': encodeURIComponent(fileName) } });
 /** `lists` are indices into the last preview. */
 export const importStart = (lists: number[]) => invoke<ImportSnapshot>('import_start', { lists });
 export const importStatus = () => invoke<ImportSnapshot | null>('import_status');

@@ -226,6 +226,13 @@ pub struct InnerTube {
     base_url: String,
 }
 
+/// Upload URLs come from Google's start response, never from a dropped file or another host.
+fn trusted_music_upload_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some("upload.youtube.com") &&
+        url.port_or_known_default() == Some(443) && url.username().is_empty() &&
+        url.password().is_none() && url.fragment().is_none()
+}
+
 impl InnerTube {
     pub fn new(session: Session, proxy: Option<&str>) -> Result<Self, Error> {
         let mut builder = reqwest::Client::builder()
@@ -614,6 +621,52 @@ impl InnerTube {
         let headers = resp.headers().clone();
         self.absorb_cookies(&headers);
         Ok((headers, resp.bytes().await?.to_vec()))
+    }
+
+    /// Signed-in personal music upload. Keep both requests bound to the identity that
+    /// confirmed the file; neither a retry nor an account switch may redirect the bytes.
+    pub async fn upload_music(
+        &self, client: &YouTubeClient, name: &str, bytes: Vec<u8>,
+    ) -> Result<(), Error> {
+        let identity = self.comments_identity().ok_or_else(|| Error::Other("Sign in to YouTube Music first.".into()))?;
+        if self.brand_page_id().is_some() {
+            return Err(Error::Other("Music upload requires a personal YouTube Music account.".into()));
+        }
+        let mut headers = self.headers(client, true);
+        if !headers.contains_key(reqwest::header::AUTHORIZATION) || self.comments_identity().as_ref() != Some(&identity) {
+            return Err(Error::Other("Account changed before upload.".into()));
+        }
+        headers.insert(reqwest::header::ORIGIN, HeaderValue::from_static(ORIGIN));
+        headers.insert(reqwest::header::CONTENT_TYPE, HeaderValue::from_static("application/x-www-form-urlencoded;charset=utf-8"));
+        headers.insert("x-goog-authuser", HeaderValue::from_static("0"));
+        headers.insert("x-goog-upload-protocol", HeaderValue::from_static("resumable"));
+        headers.insert("x-goog-upload-header-content-length", HeaderValue::from_str(&bytes.len().to_string()).unwrap());
+        let body = format!("filename={}", urlencoding::encode(name));
+        let opened = self.http.post("https://upload.youtube.com/upload/usermusic/http?authuser=0")
+            .headers(headers.clone())
+            .header("x-goog-upload-command", "start")
+            .header(reqwest::header::CONTENT_LENGTH, body.len())
+            .timeout(Duration::from_secs(30))
+            .body(body).send().await.map_err(|e| e.without_url())?
+            .error_for_status().map_err(|e| e.without_url())?;
+        let url = opened.headers().get("x-goog-upload-url").and_then(|v| v.to_str().ok())
+            .and_then(|v| reqwest::Url::parse(v).ok())
+            .filter(|url| trusted_music_upload_url(url))
+            .ok_or_else(|| Error::Other("YouTube Music did not return a valid upload session.".into()))?;
+        if self.comments_identity().as_ref() != Some(&identity) {
+            return Err(Error::Other("Account changed before upload; audio was not sent.".into()));
+        }
+        let result = self.http.post(url)
+            .headers(headers)
+            .header("x-goog-upload-command", "upload, finalize")
+            .header("x-goog-upload-offset", "0")
+            .timeout(Duration::from_secs(600))
+            .body(bytes).send().await.map_err(|e| e.without_url())?
+            .error_for_status().map_err(|e| e.without_url())?;
+        // A 2xx acknowledgement is not proof of an indexed, playable recording.
+        // Consume the reply but never log a private upload-session URL or server tokens.
+        let _ = result.bytes().await.map_err(|e| e.without_url())?;
+        Ok(())
     }
 
     /// Per-request headers. context/01 §ytClient. Note `X-YouTube-Client-Name` carries the
@@ -1380,5 +1433,23 @@ mod tests {
             merge_set_cookie("SAPISID=keep; PREF=x", &["PREF=x; Path=/", "SAPISID=; Max-Age=0"]),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod music_upload_tests {
+    use super::*;
+    #[test]
+    fn upload_url_is_restricted_to_google_upload_host() {
+        for (u, valid) in [
+            ("https://upload.youtube.com/upload/usermusic/http?upload_id=test", true),
+            ("https://upload.youtube.com.evil.example/upload", false),
+            ("http://upload.youtube.com/upload", false),
+            ("https://upload.youtube.com:444/upload", false),
+            ("https://user@upload.youtube.com/upload", false),
+            ("https://evil.example/upload", false),
+        ] {
+            assert_eq!(trusted_music_upload_url(&reqwest::Url::parse(u).unwrap()), valid);
+        }
     }
 }

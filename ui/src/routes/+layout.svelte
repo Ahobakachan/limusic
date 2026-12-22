@@ -49,6 +49,8 @@
 	import LinkDialog from '$lib/components/LinkDialog.svelte';
 	import LinkSharePrompt from '$lib/components/LinkSharePrompt.svelte';
 	import ImportDialog from '$lib/components/ImportDialog.svelte';
+	import MusicUploadDialog from '$lib/components/MusicUploadDialog.svelte';
+	import { handleMusicDrop } from '$lib/music-upload.svelte';
 	import BackupDialog from '$lib/components/BackupDialog.svelte';
 	import KaraokeSetupDialog from '$lib/components/KaraokeSetupDialog.svelte';
 	import { handleImportDrop, initImport } from '$lib/import.svelte';
@@ -301,7 +303,7 @@
 <svelte:window
 	ondragstartcapture={blockStrayDrag}
 	ondragover={blockForeignDrag}
-	ondrop={(e) => handleImportDrop(e) || blockForeignDrag(e)}
+	ondrop={(e) => handleMusicDrop(e) || handleImportDrop(e) || blockForeignDrag(e)}
 	oncontextmenu={suppressNative}
 	onpointerdowncapture={notePress}
 	onclickcapture={skipSelectClick}
@@ -429,6 +431,7 @@
 	<LinkDialog />
 	<LinkSharePrompt />
 	<ImportDialog />
+	<MusicUploadDialog />
 	<BackupDialog />
 	<KaraokeSetupDialog />
 

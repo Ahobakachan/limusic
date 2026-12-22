@@ -1,4 +1,19 @@
 {
+	"plus_upload": {
+		"title": "Upload music",
+		"description": "Send files to your private YouTube Music library. Confirm the account:",
+		"drop": "Drop audio anywhere in Limusic Plus or select files here.",
+		"sign_in": "Sign in to YouTube Music to upload audio.",
+		"format": "Unsupported audio format.",
+		"size": "File is empty or over 300 MB.",
+		"pending": "Ready",
+		"sending": "Uploading…",
+		"accepted": "Accepted for processing",
+		"failed": "Failed",
+		"account_changed": "Account changed. Close this dialog and select the files again.",
+		"processing": "Only upload recordings you have permission to use. YouTube may take time to process them; refresh My uploads before selecting a replacement. A failed transfer may have been accepted: check your library before retrying.",
+		"send": "Upload to YouTube Music"
+	},
 	"plus_repair": {
 		"my_uploads": "My uploads",
 		"upload_web": "Open YouTube Music to upload a file",
