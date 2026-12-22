@@ -2929,6 +2929,17 @@ pub async fn import_set_add_only(state: St<'_>, playlist_id: String, on: bool) -
     crate::import::set_add_only(&state, &playlist_id, on)
 }
 
+/// Append one fully read Spotify playlist to an explicitly chosen destination.
+#[tauri::command]
+pub async fn import_append_preview(state: St<'_>, playlist_id: String, read_id: u64, list_index: usize) -> Result<crate::import::Snapshot, String> {
+    crate::import::append_preview(&state, playlist_id, read_id, list_index).await
+}
+
+#[tauri::command]
+pub fn import_set_match_metadata(state: St<'_>, edits: crate::import::MatchOverrides) -> Result<(), String> {
+    crate::import::set_match_metadata(&state, edits)
+}
+
 /// "Update from Spotify": re-read the playlist's link and apply what changed.
 #[tauri::command]
 pub async fn import_update(

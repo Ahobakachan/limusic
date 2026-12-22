@@ -64,7 +64,7 @@
 	import { rowScroller } from '$lib/rows.svelte';
 	import { restoreTo } from '$lib/scrollrestore';
 	import { t } from '$lib/i18n.svelte';
-	import { imp, updateFromSpotify, importError } from '$lib/import.svelte';
+	import { imp, updateFromSpotify, importError, openImportForPlaylist } from '$lib/import.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 
 	import {
@@ -1940,6 +1940,13 @@
 				disabled={moving || repairApplying || updatingFromSpotify} onclick={() => run(() => repairOpen = true)}>
 				<HugeiconsIcon icon={Search01Icon} class="h-4 w-4" />
 				{t('plus_repair.scan')}
+			</button>
+		{/if}
+		{#if editable && pl?.owned && !isLocalList && !isLiked && !isOnRepeat}
+			<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+				disabled={updatingFromSpotify || spotifyBusy || moving || repairApplying} onclick={() => run(() => openImportForPlaylist(id, pl?.title ?? id))}>
+				<HugeiconsIcon icon={SpotifyIcon} class="h-4 w-4" />
+				{t('import.append_action')}
 			</button>
 		{/if}
 		{#if editable && (pl?.owned || isLocalList)}

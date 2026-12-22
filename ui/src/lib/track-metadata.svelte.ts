@@ -1,7 +1,7 @@
 // Device-local display overrides. Never replace the raw SongItem, its IDs, scrobble data,
 // source file tags, or YouTube metadata.
 import { browser } from '$app/environment';
-import type { SongItem, NowPlaying, Lyrics } from './api';
+import { importSetMatchMetadata, type SongItem, type NowPlaying, type Lyrics } from './api';
 import { displayTrack, isChannelId, nowTrackSource, validCredits, type TrackOverride } from './track-metadata';
 
 const KEY = 'limusic-plus:track-metadata:v1';
@@ -37,6 +37,7 @@ export function saveOverride(id: string, value?: TrackOverride) {
 	// Persist before updating the view. A quota or disk error stays visible to the editor.
 	localStorage.setItem(KEY, JSON.stringify(next));
 	overrides = next;
+	void syncImportMetadata().catch(() => {});
 }
 
 /** Plain-text, private lyrics never submitted to any provider. */
@@ -45,4 +46,15 @@ export function localLyrics(id: string): Lyrics | undefined {
 	if (!text?.trim()) return undefined;
 	return { source: 'Local', provider: 'local-override', synced: false, instrumental: false,
 		lines: text.split(/\r?\n/).map(text => ({text})), pinned: true, offset_ms: 0 };
+}
+
+// The matching backend also works without this window (automatic updates). Mirror only the
+// display fields relevant to recording identity, never lyrics, artwork or credentials.
+let syncing: Promise<unknown> = Promise.resolve();
+export function syncImportMetadata() {
+	const edits = Object.fromEntries(Object.entries($state.snapshot(overrides)).map(([id,v]) =>
+		[id, {title:v.title,artists:v.artists,album:v.album}]));
+	const next = syncing.catch(() => {}).then(() => importSetMatchMetadata(edits));
+	syncing = next;
+	return next;
 }

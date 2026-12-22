@@ -13,3 +13,14 @@ Development branch: limusic-plus-dev. Original master is kept untouched.
 - First release must be smoke-tested on Windows before promotion. Last.fm requires user-provided API keys as in upstream.
 
 Local verification: Svelte check: 0 errors/warnings; 39/39 self-check scripts passed. Native Windows compilation and runtime not yet verified.
+
+### Spotify append into an existing playlist
+
+A fully read Spotify playlist link can now target an existing owned YouTube Music playlist, from
+the import dialog or the destination playlist menu. Append-only scans the complete destination
+before searching and again before adding, keeps existing order, and reports added/already
+present/unresolved counts. Device-local custom titles, artist credits and album names take
+precedence in recording comparison; actual video IDs and durations stay intact. Similar spelling
+needs artist/duration evidence, and named remixes, edits and numbered parts are treated
+conservatively. No audio fingerprinting or automatic resolution of uncertain matches is performed.
+The selected source becomes the playlist's append-only link for later updates.

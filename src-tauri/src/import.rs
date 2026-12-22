@@ -675,6 +675,8 @@ pub struct ListResult {
     added: usize,
     missing: usize,
     removed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    already_present: Option<usize>,
 }
 
 #[derive(Clone, Serialize)]
@@ -923,16 +925,21 @@ pub struct ListPreview {
     count: usize,
     skipped: usize,
     truncated: bool,
+    linked: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
+    read_id: u64,
     lists: Vec<ListPreview>,
 }
 
 fn keep(lib: spotify::Library) -> Preview {
+    let mut g = IMPORT.lock().unwrap();
+    g.read += 1;
     let preview = Preview {
+        read_id: g.read,
         lists: lib
             .lists
             .iter()
@@ -944,12 +951,11 @@ fn keep(lib: spotify::Library) -> Preview {
                 count: l.tracks.len(),
                 skipped: l.skipped,
                 truncated: l.truncated,
+                linked: l.kind == ListKind::Playlist && l.url.is_some(),
             })
             .collect(),
     };
-    let mut g = IMPORT.lock().unwrap();
     g.pending = Some(lib);
-    g.read += 1;
     preview
 }
 
@@ -1008,7 +1014,9 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
             Err(h) => return halt(&state, gen, h),
         }
     } else { Vec::new() };
-    let by_title = title_index(&existing);
+    let overrides = import_metadata(&state);
+    let comparison = comparison_rows(&existing, &overrides);
+    let by_title = duration_index(&comparison);
     let todo: Vec<(usize, String, SourceTrack)> = with_job(gen, |j| {
         j.rows
             .iter()
@@ -1023,7 +1031,8 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
     let mut network = Vec::new();
     for (i, key, track) in todo {
         if let Some(row) = existing_recording(&track, &by_title) {
-            with_job(gen, |j| j.resolve(i, (Tier::Matched, Some(row.clone()), Vec::new())));
+            let raw = existing.iter().find(|r| r.video_id == row.video_id).unwrap_or(row);
+            with_job(gen, |j| j.resolve(i, (Tier::Matched, Some(raw.clone()), Vec::new())));
             continue;
         }
         match cached(&state, &key) {
@@ -1034,6 +1043,7 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
         }
     }
     drop(by_title);
+    drop(comparison);
     drop(existing);
     emit(&state, gen, true);
 
@@ -1303,6 +1313,7 @@ async fn run_create(
                         added,
                         missing: p.missing + p.songs.len() - added,
                         removed: 0,
+                        already_present: None,
                     };
                     with_job(gen, |j| j.results.insert(0, result));
                 }
@@ -1552,6 +1563,54 @@ pub async fn bind_source(state: &Arc<AppState>, playlist_id: String, link: Strin
     Ok(SourceInfo { url: src.url, auto: false, add_only: true })
 }
 
+/// Start append-only sync from the precise playlist preview the user selected. This deliberately
+/// links the source for later updates; no source is replaced until validation and job reservation.
+pub async fn append_preview(
+    state: &Arc<AppState>, playlist_id: String, read_id: u64, list_index: usize,
+) -> Result<Snapshot, String> {
+    if let Some(until) = cooldown(state) { return Err(Halt::Cooldown(until).code()); }
+    let list = {
+        let g = IMPORT.lock().unwrap();
+        if g.read != read_id { return Err("source_changed".into()); }
+        if g.job.as_ref().is_some_and(|j| j.running() || j.phase == Phase::Review) { return Err("busy".into()); }
+        g.pending.as_ref().and_then(|lib| lib.lists.get(list_index)).cloned().ok_or("nothing_read")?
+    };
+    if list.kind != ListKind::Playlist || list.truncated { return Err("spotify_changed".into()); }
+    let url = list.url.clone().ok_or("not_spotify")?;
+    let (kind, id) = spotify::parse_link(&url).filter(|(k, _)| *k == LinkKind::Playlist).ok_or("not_spotify")?;
+    let account = if is_local_playlist(&playlist_id) {
+        if state.db.local_playlist(local_id(&playlist_id).ok_or("gone")?).is_none() { return Err("gone".into()); }
+        None
+    } else {
+        let client = crate::commands::editable_playlist(state, &playlist_id)?;
+        let account = state.it.data_sync_id();
+        let identity = state.it.comments_identity().ok_or("source_account")?;
+        let page = state.it.playlist(client, &playlist_id, None).await.map_err(|e| e.to_string())?;
+        if !page.owned { return Err("not_editable".into()); }
+        if state.it.comments_identity().as_ref() != Some(&identity) || state.it.data_sync_id() != account { return Err("source_account".into()); }
+        account
+    };
+    let mut g = IMPORT.lock().unwrap();
+    if g.read != read_id { return Err("source_changed".into()); }
+    if g.job.as_ref().is_some_and(|j| j.running() || j.phase == Phase::Review) { return Err("busy".into()); }
+    let mut src = Source { url: spotify::share_url(kind, &id), keys: Vec::new(), auto: false, add_only: true, account, checked: 0 };
+    ensure_source_account(state, &playlist_id, &src)?;
+    // Preserve automatic updates only for the same existing source in append-only mode.
+    if let Some(old) = source(state, &playlist_id).filter(|old| old.url == src.url && old.account == src.account && old.add_only) {
+        src.auto = old.auto;
+    }
+    save_source(state, &playlist_id, &src);
+    g.gen += 1;
+    let gen = g.gen;
+    let mut job = Job::new(gen, vec![list]);
+    job.update_of = Some(playlist_id);
+    let snapshot = job.snapshot();
+    g.job = Some(job);
+    drop(g);
+    tauri::async_runtime::spawn(run_matching(Arc::clone(state), gen));
+    Ok(snapshot)
+}
+
 /// Turn background checks on or off without changing the source account or mode.
 pub fn set_auto(state: &AppState, playlist_id: &str, on: bool) -> Result<(), String> {
     ensure_import_idle()?;
@@ -1778,58 +1837,169 @@ async fn run_update(state: Arc<AppState>, gen: u64, playlist_id: String) {
         added,
         missing,
         removed: remove.len(),
+        already_present: None,
     };
     with_job(gen, |j| j.results.push(result));
     finish(&state, gen, Phase::Done, None);
 }
 
-/// A conservative duplicate check against a differently uploaded copy already in the destination.
-fn same_recording(src: &SourceTrack, candidate: &SongItem) -> bool {
-    if candidate.unavailable { return false; }
-    let (a, ad) = strip_dressing(&src.title);
-    let (b, bd) = strip_dressing(&candidate.title);
-    let av = versions(&ad);
-    let bv = versions(&bd);
-    let duration_matches = match (src.duration_ms, candidate.duration.as_deref().and_then(secs)) {
-        (Some(ms), Some(seconds)) => (ms as f64 / 1000.0 - seconds).abs() <= 4.0,
-        _ => false,
-    };
-    !src.artists.is_empty() && norm(&a) == norm(&b) && artist_score(&src.artists, candidate) >= 0.99
-        && av == bv && (av.is_empty() || norm(&ad) == norm(&bd)) && duration_matches
+/// Private desktop display metadata mirrored from the editor, solely for matching. No lyrics,
+/// artwork, audio or credentials are copied. IDs, duration and the raw playlist rows remain intact.
+const IMPORT_METADATA_KEY: &str = "plus_import_metadata_v1";
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct MatchMetadata {
+    title: String,
+    artists: String,
+    album: Option<String>,
+}
+pub type MatchOverrides = HashMap<String, MatchMetadata>;
+
+pub fn set_match_metadata(state: &AppState, mut edits: MatchOverrides) -> Result<(), String> {
+    if edits.len() > 25_000 { return Err("too many metadata overrides".into()); }
+    edits.retain(|id, edit| !id.is_empty() && id.len() <= 1024 && edit.title.len() <= 2048 &&
+        edit.artists.len() <= 2048 && edit.album.as_ref().map_or(true, |s| s.len() <= 2048));
+    let json = serde_json::to_string(&edits).map_err(|e| e.to_string())?;
+    state.db.set_setting(IMPORT_METADATA_KEY, &json);
+    Ok(())
 }
 
-fn title_index(songs: &[SongItem]) -> HashMap<String, Vec<&SongItem>> {
-    let mut index: HashMap<String, Vec<&SongItem>> = HashMap::new();
+fn import_metadata(state: &AppState) -> MatchOverrides {
+    state.db.get_setting(IMPORT_METADATA_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn comparison_rows(songs: &[SongItem], edits: &MatchOverrides) -> Vec<SongItem> {
+    songs.iter().map(|song| comparison_song(song, edits)).collect()
+}
+
+fn comparison_song(song: &SongItem, edits: &MatchOverrides) -> SongItem {
+    let mut song = song.clone();
+    if let Some(edit) = edits.get(&song.video_id) {
+        song.title = edit.title.clone();
+        song.artists = edit.artists.clone();
+        song.artist_runs.clear();
+        if let Some(album) = &edit.album { song.album = Some(album.clone()); }
+    }
+    song
+}
+
+/// Strip only familiar uploader labels, not arbitrary title subtitles. Keep mix/version names.
+fn comparison_title(title: &str) -> String {
+    use std::sync::OnceLock;
+    static LABEL: OnceLock<regex::Regex> = OnceLock::new();
+    let re = LABEL.get_or_init(|| regex::Regex::new(r"(?i)\s*(?:[\(\[\{]|[-–—]\s+)(?:official (?:music )?(?:audio|video)|lyrics?|lyric video|visuali[sz]er|audio|music video|hd|4k|(?:[0-9]{4} )?remaster(?:ed)?(?: [0-9]{4})?)[\)\]\}]?\s*$").unwrap());
+    let mut title = title.trim().to_owned();
+    loop {
+        let next = re.replace(&title, "").into_owned();
+        if next == title { break; }
+        title = next;
+    }
+    // Featured artist credits may move between the two metadata fields.
+    static FEAT: OnceLock<regex::Regex> = OnceLock::new();
+    let feat = FEAT.get_or_init(|| regex::Regex::new(r"(?i)\s*(?:[\(\[]\s*(?:feat\.?|ft\.?|featuring)\s+[^\)\]]+[\)\]]|\s+(?:feat\.?|ft\.?|featuring)\s+[^\(\[\)\]]+)$").unwrap());
+    // Avoid stripping unrelated bracketed portions or version information.
+    let clean = feat.replace(&title, "");
+    if versions(&norm(&title)) == versions(&norm(&clean)) { norm(&clean) } else { norm(&title) }
+}
+
+/// Artist prefix in user-uploaded videos can be better evidence than the uploader channel.
+fn title_and_prefix(src: &SourceTrack, candidate: &SongItem) -> (String, bool) {
+    for sep in [" - ", " – ", " — "] {
+        if let Some((prefix, title)) = candidate.title.split_once(sep) {
+            if src.artists.first().is_some_and(|a| norm(a) == norm(prefix) && !norm(a).is_empty()) {
+                return (comparison_title(title), true);
+            }
+        }
+    }
+    (comparison_title(&candidate.title), false)
+}
+
+fn finite_duration(d: Option<&str>) -> Option<f64> {
+    d.and_then(secs).filter(|s| s.is_finite() && *s > 0.0)
+}
+
+/// Title, artist, duration, album (for near spelling) and version evidence all matter.
+fn same_recording(src: &SourceTrack, candidate: &SongItem) -> bool {
+    if candidate.unavailable || candidate.video_id.is_empty() { return false; }
+    let Some(ms) = src.duration_ms.filter(|ms| *ms > 0) else { return false; };
+    let Some(seconds) = finite_duration(candidate.duration.as_deref()) else { return false; };
+    let off = (ms as f64 / 1000.0 - seconds).abs();
+    if off > 4.0 { return false; }
+    let Some(first) = src.artists.first() else { return false; };
+    let primary = norm(first);
+    if primary.is_empty() { return false; }
+    let (b, prefix) = title_and_prefix(src, candidate);
+    let a = comparison_title(&src.title);
+    if a.is_empty() || b.is_empty() { return false; }
+    let primary_ok = prefix || norm(&candidate.artists) == primary
+        || candidate.artist_runs.iter().any(|r| norm(&r.text) == primary)
+        || candidate.artists.split([',', '&', '•', '·']).any(|a| norm(a) == primary);
+    // On collaborations, all named credits must be accounted for. A prefix can supply the
+    // main artist for a third-party upload, but never silently guess the other artists.
+    if !primary_ok || (src.artists.len() > 1 && artist_score(&src.artists, candidate) < 0.99) { return false; }
+    let av = versions(&a);
+    let bv = versions(&b);
+    if av != bv { return false; }
+    if a == b { return true; }
+    // Distinct numbered parts and explicitly named pressings cannot be a fuzzy title match.
+    let digits = |s: &str| s.split_whitespace().filter(|w| w.chars().any(|c| c.is_numeric())).map(str::to_owned).collect::<Vec<_>>();
+    if digits(&a) != digits(&b) { return false; }
+    let version_word = |s: &str| s.split_whitespace().any(|w| matches!(w, "edit" | "mix" | "version" | "take"));
+    if version_word(&a) || version_word(&b) { return false; }
+    // Short titles and named versions are too easy to confuse. Near spelling requires a much
+    // tighter duration and corroborating album or very high lexical similarity.
+    if !av.is_empty() || off > 2.0 || a.chars().count().min(b.chars().count()) < 7 { return false; }
+    let dice = sorensen_dice(&a, &b);
+    let jw = strsim::jaro_winkler(&a, &b);
+    (dice >= 0.90 && jw >= 0.96) ||
+        (dice >= 0.82 && jw >= 0.94 && same_album(src.album.as_deref(), candidate.album.as_deref()))
+}
+
+fn duration_index(songs: &[SongItem]) -> HashMap<i64, Vec<&SongItem>> {
+    let mut index: HashMap<i64, Vec<&SongItem>> = HashMap::new();
     for song in songs {
-        index.entry(norm(&strip_dressing(&song.title).0)).or_default().push(song);
+        if let Some(d) = finite_duration(song.duration.as_deref()) {
+            index.entry(d.floor() as i64).or_default().push(song);
+        }
     }
     index
 }
 
-fn existing_recording<'a>(track: &SourceTrack, index: &HashMap<String, Vec<&'a SongItem>>) -> Option<&'a SongItem> {
-    index.get(&norm(&strip_dressing(&track.title).0))?
-        .iter().copied().find(|r| same_recording(track, r))
+fn existing_recording<'a>(track: &SourceTrack, index: &HashMap<i64, Vec<&'a SongItem>>) -> Option<&'a SongItem> {
+    let second = (track.duration_ms? / 1000) as i64;
+    (second.saturating_sub(4)..=second.saturating_add(4)).filter_map(|s| index.get(&s))
+        .flat_map(|rows| rows.iter().copied()).find(|r| same_recording(track, r))
 }
 
 /// All matched source rows can be considered, even if they had previously been imported or the
 /// Spotify list hasn't changed. Ambiguous/missing matches are counted, never guessed.
-fn append_candidates(j: &Job, keys: &[String], current: &[SongItem]) -> (Vec<SongItem>, usize) {
+fn append_candidates(j: &Job, keys: &[String], current: &[SongItem], edits: &MatchOverrides) -> (Vec<SongItem>, usize, usize) {
     let mut have: HashSet<String> = current.iter().map(|r| r.video_id.clone()).collect();
-    let by_title = title_index(current);
+    let playable: HashSet<&str> = current.iter().filter(|r| !r.unavailable).map(|r| r.video_id.as_str()).collect();
+    let comparison = comparison_rows(current, edits);
+    let by_title = duration_index(&comparison);
     let mut candidates: Vec<SongItem> = Vec::new();
+    let mut effective_candidates: Vec<SongItem> = Vec::new();
     let mut unresolved = 0;
+    let mut already = 0;
     for key in keys {
         let Some(row) = j.index.get(key).map(|i| &j.rows[*i]) else { unresolved += 1; continue; };
-        if row.pick.as_ref().is_some_and(|p| have.contains(&p.video_id)) ||
+        if row.pick.as_ref().is_some_and(|p| playable.contains(p.video_id.as_str()) &&
+            (!edits.contains_key(&p.video_id) || same_recording(&row.track, &comparison_song(p, edits)))) ||
             existing_recording(&row.track, &by_title).is_some() ||
-            candidates.iter().any(|r| same_recording(&row.track, r)) {
+            effective_candidates.iter().any(|r| same_recording(&row.track, r)) {
+            already += 1;
             continue;
         }
-        if let Some(p) = row.pick.as_ref().filter(|p| row.tier == Tier::Matched && !p.unavailable) {
-            if have.insert(p.video_id.clone()) { candidates.push(p.clone()); }
+        if let Some(p) = row.pick.as_ref().filter(|p| row.tier == Tier::Matched && !p.unavailable &&
+            same_recording(&row.track, &comparison_song(p, edits))) {
+            if have.insert(p.video_id.clone()) {
+                effective_candidates.push(comparison_song(p, edits));
+                candidates.push(p.clone());
+            } else { unresolved += 1; }
         } else { unresolved += 1; }
     }
-    (candidates, unresolved)
+    (candidates, unresolved, already)
 }
 
 async fn run_append_update(
@@ -1839,7 +2009,8 @@ async fn run_append_update(
         Ok(snapshot) => snapshot,
         Err(h) => return halt(&state, gen, h),
     };
-    let Some((add, missing)) = with_job(gen, |j| append_candidates(j, &keys, &current)) else { return; };
+    let edits = import_metadata(&state);
+    let Some((add, missing, already)) = with_job(gen, |j| append_candidates(j, &keys, &current, &edits)) else { return; };
     let local = is_local_playlist(&playlist_id);
     if !alive(gen) { return; }
     if let Err(e) = ensure_source_account(&state, &playlist_id, &old) {
@@ -1877,7 +2048,7 @@ async fn run_append_update(
     }
     with_job(gen, |j| j.results.push(ListResult {
         kind: ListKind::Playlist, name, id: playlist_id.clone(), local, added,
-        missing: missing + add.len().saturating_sub(added), removed: 0,
+        missing: missing + add.len().saturating_sub(added), removed: 0, already_present: Some(already),
     }));
     finish(&state, gen, Phase::Done, None);
 }
@@ -2251,13 +2422,49 @@ mod tests {
             song("a_existing","Song A (Official Audio)","Artist",None,"3:00"),
             song("b","Song B","Artist",None,"3:01"),
         ];
-        let (add, unresolved) = append_candidates(&job, &job.lists[0].keys, &current);
+        let (add, unresolved, already) = append_candidates(&job, &job.lists[0].keys, &current, &HashMap::new());
+        assert_eq!(already, 2);
         assert_eq!(add.iter().map(|s| s.video_id.as_str()).collect::<Vec<_>>(), vec!["d"]);
         assert_eq!(unresolved, 1);
         assert_eq!(current.iter().map(|s| s.video_id.as_str()).collect::<Vec<_>>(), vec!["manual","a_existing","b"]);
         let live = song("live","Song A (Live)","Artist",None,"3:00");
         assert!(!same_recording(&job.rows[0].track, &live));
         assert!(!same_recording(&job.rows[0].track, &song("long","Song A","Artist",None,"4:00")));
+    }
+
+    #[test]
+    fn append_only_custom_metadata_has_priority() {
+        let track = src("Metropolis", &["Mikazuki BIGWAVE"], Some("Wave"), Some(180));
+        let raw = song("upload", "random upload title", "Uploader", None, "3:00");
+        assert!(!same_recording(&track, &raw));
+        let edits = HashMap::from([("upload".to_owned(), MatchMetadata {
+            title: "Metropolis".into(), artists: "Mikazuki BIGWAVE".into(), album: Some("Wave".into()),
+        })]);
+        let effective = comparison_song(&raw, &edits);
+        assert!(same_recording(&track, &effective));
+        assert_eq!(effective.video_id, raw.video_id);
+        assert_eq!(effective.duration, raw.duration);
+        let mut job = Job::new(1, vec![SourceList {
+            kind: ListKind::Playlist, name: "test".into(), owner: None, cover: None, url: None,
+            tracks: vec![track], skipped: 0, truncated: false,
+        }]);
+        job.resolve(0, (Tier::Matched, Some(song("official", "Metropolis", "Mikazuki BIGWAVE", Some("Wave"), "3:00")), vec![]));
+        let (add, unresolved, already) = append_candidates(&job, &job.lists[0].keys, &[raw], &edits);
+        assert!(add.is_empty());
+        assert_eq!((unresolved, already), (0, 1));
+    }
+
+    #[test]
+    fn append_only_recording_evidence() {
+        let track = src("Metropolis", &["Mikazuki BIGWAVE"], None, Some(180));
+        assert!(same_recording(&track, &song("video", "Mikazuki BIGWAVE - Metropolis (Official Audio)", "Uploader", None, "3:02")));
+        assert!(!same_recording(&track, &song("wrong", "Metropolis", "Other Artist", None, "3:00")));
+        assert!(!same_recording(&track, &song("remix", "Metropolis (Remix)", "Mikazuki BIGWAVE", None, "3:00")));
+        let part = src("A particularly long melody Part 1", &["Artist"], Some("Album"), Some(180));
+        assert!(!same_recording(&part, &song("part2", "A particularly long melody Part 2", "Artist", Some("Album"), "3:00")));
+        let long = src("A particularly long melody", &["Artist"], Some("Album"), Some(180));
+        assert!(same_recording(&long, &song("typo", "A particulary long melody", "Artist", Some("Album"), "3:01")));
+        assert!(!same_recording(&long, &song("edit", "A particularly long melody (Radio Edit)", "Artist", Some("Album"), "3:00")));
     }
 
     #[test]

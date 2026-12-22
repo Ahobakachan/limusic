@@ -9,6 +9,7 @@
 		Cancel01Icon,
 		CheckmarkCircle02Icon,
 		CloudIcon,
+		CloudUploadIcon,
 		ComputerIcon,
 		Copy01Icon,
 		FileImportIcon,
@@ -36,8 +37,10 @@
 	import { rowScroller } from '$lib/rows.svelte';
 	import { rowWindow } from '$lib/rows';
 	import { t } from '$lib/i18n.svelte';
-	import { auth, toast } from '$lib/player.svelte';
+	import { auth, toast, library, savedIn, loadLibrary } from '$lib/player.svelte';
+	import { openMusicUpload } from '$lib/music-upload.svelte';
 	import {
+		appendImport,
 		clockTime,
 		cooldownUntil,
 		dismissImport,
@@ -91,9 +94,21 @@
 	// --- pick ------------------------------------------------------------------------------------
 
 	let picked = $state<boolean[]>([]);
+	let appendTarget = $state('');
+	const target = $derived(imp.destination?.id ?? appendTarget);
+	const canAppend = $derived(signedIn && imp.preview?.lists.length === 1 &&
+		imp.preview.lists[0].linked && !imp.preview.lists[0].truncated &&
+		imp.previewEpoch === auth.epoch && (!imp.destination || imp.destination.epoch === auth.epoch));
+	const targets = $derived(library.items.filter(p => p.kind === 'playlist' &&
+		!api.isLocalPlaylist(p.id) && p.id !== api.LIKED_MUSIC_ID && p.id !== api.ON_REPEAT_ID &&
+		!savedIn.readOnly.includes(p.id)));
+	$effect(() => {
+		if (imp.open && signedIn) untrack(() => loadLibrary());
+	});
 	// Everything ticked whenever a new read lands.
 	$effect(() => {
 		picked = (imp.preview?.lists ?? []).map(() => true);
+		appendTarget = '';
 	});
 	const pickedIdx = $derived(picked.flatMap((p, i) => (p ? [i] : [])));
 	const pickedSongs = $derived(
@@ -312,7 +327,7 @@
 				<ExperimentalBadge />
 			</Dialog.Title>
 			{#if view === 'source'}
-				<Dialog.Description>{t('import.desc')}</Dialog.Description>
+				<Dialog.Description>{imp.destination ? t('import.append_selected', {name: imp.destination.title}) : t('import.desc')}</Dialog.Description>
 			{/if}
 		</Dialog.Header>
 
@@ -331,6 +346,7 @@
 						</Button>
 					</div>
 				</form>
+				{#if !imp.destination}
 				<div class="flex flex-col gap-2 rounded-2xl border p-4">
 					<div class="flex items-center gap-2 text-sm font-medium">
 						<HugeiconsIcon icon={FileImportIcon} class="h-4 w-4 text-muted-foreground" />
@@ -354,6 +370,12 @@
 					</div>
 					<p class="text-xs text-muted-foreground">{t('import.drop_hint')}</p>
 				</div>
+				{#if signedIn}
+					<Button variant="outline" onclick={() => { imp.open = false; openMusicUpload(); }}>
+						<HugeiconsIcon icon={CloudUploadIcon} class="h-4 w-4" /> {t('plus_upload.title')}
+					</Button>
+				{/if}
+				{/if}
 			</div>
 		{:else if view === 'pick' && imp.preview}
 			{@const p = imp.preview}
@@ -395,11 +417,33 @@
 					{/each}
 				</div>
 			{/if}
+			{#if imp.destination}
+				<p class="text-sm font-medium">{t('import.append_selected', {name: imp.destination.title})}</p>
+			{:else if canAppend}
+				<label class="flex flex-col gap-1 text-sm font-medium">
+					{t('import.append_target')}
+					<select bind:value={appendTarget} class="w-full rounded-md border bg-background px-3 py-2 text-sm" disabled={imp.appending}>
+						<option value="">{t('import.append_new')}</option>
+						{#each targets as item (item.id)}
+							<option value={item.id}>{item.title}{item.subtitle ? ' — ' + item.subtitle : ''}</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+			{#if target}
+				<p class="text-xs text-muted-foreground">{t(canAppend ? 'import.append_hint' : 'import.append_source_required')}</p>
+			{/if}
 			<Dialog.Footer>
-				<Button variant="outline" onclick={() => (imp.preview = null)}>{t('common.back')}</Button>
-				<Button onclick={() => startImport(pickedIdx)} disabled={!pickedIdx.length}>
-					{t('import.start_count', { count: pickedSongs })}
-				</Button>
+				<Button variant="outline" disabled={imp.appending} onclick={() => (imp.preview = null)}>{t('common.back')}</Button>
+				{#if target}
+					<Button onclick={() => appendImport(target)} disabled={!canAppend || imp.appending}>
+						{imp.appending ? t('import.reading') : t('import.append_action')}
+					</Button>
+				{:else}
+					<Button onclick={() => startImport(pickedIdx)} disabled={!pickedIdx.length}>
+						{t('import.start_count', { count: pickedSongs })}
+					</Button>
+				{/if}
 			</Dialog.Footer>
 		{:else if job && view === 'matching'}
 			<div class="flex flex-col gap-3">

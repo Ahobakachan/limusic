@@ -45,6 +45,7 @@
 	import { reveal } from '$lib/reveal.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import { openImport } from '$lib/import.svelte';
+	import { openMusicUpload } from '$lib/music-upload.svelte';
 	import ExperimentalBadge from '$lib/components/ExperimentalBadge.svelte';
 
 	// `?tab=local` so anything that sends you back here (an album whose files were deleted) lands
@@ -208,6 +209,11 @@
 				<HugeiconsIcon icon={SpotifyIcon} class="h-4 w-4" /> {t('import.button')}
 				<ExperimentalBadge />
 			</Button>
+			{#if !signedOut}
+				<Button variant="outline" size="sm" title={t('plus_upload.title')} aria-label={t('plus_upload.title')} onclick={() => openMusicUpload()}>
+					<HugeiconsIcon icon={CloudUploadIcon} class="h-4 w-4" />
+				</Button>
+			{/if}
 			<!-- Signed out too: a playlist can live on this machine with no account (#251). -->
 			<Button variant="outline" size="sm" class="gap-2" onclick={() => openNewPlaylist()}>
 				<HugeiconsIcon icon={Add01Icon} class="h-4 w-4" /> {t('nav.new_playlist')}

@@ -5,6 +5,7 @@
 import { goto } from '$app/navigation';
 import * as api from './api';
 import { hrefFor } from './browse';
+import { syncImportMetadata } from './track-metadata.svelte';
 import { t, type TranslationKey } from './i18n.svelte';
 import {
 	auth,
@@ -23,7 +24,10 @@ export const imp = $state({
 	preview: null as api.ImportPreview | null,
 	/** The lists picked at the last start, so "Try again" starts the same import. */
 	picked: [] as number[],
-	reading: false
+	reading: false,
+	previewEpoch: -1,
+	destination: null as {id:string; title:string; epoch:number} | null,
+	appending: false
 });
 
 /** Loose on purpose: Rust does the real parsing, and answers `not_spotify` when it can't. */
@@ -62,9 +66,14 @@ const unlessNewer = (s: api.ImportSnapshot | null) => {
 const holding = () => !!imp.snapshot && !imp.snapshot.update;
 
 async function read(how: () => Promise<api.ImportPreview>) {
+	if (imp.reading || imp.appending) return;
+	const epoch = auth.epoch;
 	imp.reading = true;
 	try {
-		imp.preview = await how();
+		const preview = await how();
+		if (epoch !== auth.epoch) return;
+		imp.preview = preview;
+		imp.previewEpoch = epoch;
 	} catch (e) {
 		toast.error(importError(e));
 	} finally {
@@ -79,10 +88,38 @@ export const readFile = (file: File | string) =>
 /** Show the dialog, reading `link` straight away when nothing is holding it. */
 export function openImport(link?: string) {
 	imp.open = true;
+	if (!holding() && !imp.reading && !imp.appending) imp.destination = null;
 	if (link && !holding()) {
 		imp.preview = null;
 		readLink(link);
 	}
+}
+
+/** Entry from an owned playlist: keep the target explicit throughout the import. */
+export function openImportForPlaylist(id: string, title: string) {
+	if (holding() || imp.reading || imp.appending || imp.snapshot?.update) {
+		toast.error(importError('busy')); return;
+	}
+	imp.preview = null;
+	imp.destination = {id,title,epoch:auth.epoch};
+	imp.open = true;
+}
+
+export async function appendImport(playlistId: string) {
+	const preview = imp.preview;
+	if (!preview || imp.appending || !auth.account?.signedIn || imp.previewEpoch !== auth.epoch ||
+		(imp.destination && (imp.destination.epoch !== auth.epoch || imp.destination.id !== playlistId))) return false;
+	const epoch = auth.epoch;
+	imp.appending = true;
+	try {
+		await syncImportMetadata();
+		if (epoch !== auth.epoch || imp.preview !== preview) throw Error(t('import.errors.source_changed'));
+		unlessNewer(await api.importAppendPreview(playlistId, preview.readId, 0));
+		imp.preview = null; imp.destination = null; imp.open = false;
+		goto(`/playlist/${encodeURIComponent(playlistId)}`);
+		return true;
+	} catch(e) { toast.error(importError(e)); return false; }
+	finally { imp.appending = false; }
 }
 
 /**
@@ -102,7 +139,7 @@ export function handleImportDrop(e: DragEvent): boolean {
 	if (!file && !isSpotifyLink(link)) return false;
 	e.preventDefault();
 	imp.open = true;
-	if (holding()) return true;
+	if (holding() || imp.reading || imp.appending) return true;
 	imp.preview = null;
 	if (file) readFile(file);
 	else readLink(link);
@@ -127,6 +164,9 @@ export async function dismissImport() {
 
 export async function updateFromSpotify(playlistId: string) {
 	try {
+		const epoch = auth.epoch;
+		await syncImportMetadata();
+		if (epoch !== auth.epoch) throw Error(t('import.errors.source_account'));
 		unlessNewer(await api.importUpdate(playlistId));
 	} catch (e) {
 		toast.error(importError(e));
@@ -176,7 +216,9 @@ function updated(s: api.ImportSnapshot) {
 	if (s.phase === 'failed') {
 		if (!s.auto) toast.error(importError(s.message));
 	} else {
-		if (unresolved && !s.auto)
+		if (r?.alreadyPresent !== undefined && !s.auto)
+			toast(t('import.append_result', { added:r.added, existing:r.alreadyPresent, missing:r.missing }));
+		else if (unresolved && !s.auto)
 			toast(t('import.update_unresolved', { added: r?.added ?? 0, removed: r?.removed ?? 0, missing: unresolved }));
 		else if (changed || !s.auto)
 			toast.success(
@@ -213,6 +255,7 @@ let started = false;
 export function initImport() {
 	if (started) return;
 	started = true;
+	void syncImportMetadata().catch(() => {});
 	api.onImportProgress(onSnapshot);
 	api
 		.importStatus()

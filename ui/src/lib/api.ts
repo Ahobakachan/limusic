@@ -1157,8 +1157,10 @@ export interface ImportListPreview {
 	skipped: number;
 	/** Spotify only let the first 100 tracks be read. */
 	truncated: boolean;
+	linked: boolean;
 }
 export interface ImportPreview {
+	readId: number;
 	lists: ImportListPreview[];
 }
 export interface ImportResult {
@@ -1170,6 +1172,7 @@ export interface ImportResult {
 	added: number;
 	missing: number;
 	removed: number;
+	alreadyPresent?: number;
 }
 export interface ImportSnapshot {
 	/** The job's generation: newer jobs, higher numbers. */
@@ -1250,6 +1253,10 @@ export const importSource = (playlistId: string) =>
 	invoke<SpotifySource | null>('import_source', { playlistId });
 export const importSetAuto = (playlistId: string, on: boolean) =>
 	invoke<void>('import_set_auto', { playlistId, on });
+export const importAppendPreview = (playlistId: string, readId: number, listIndex: number) =>
+	invoke<ImportSnapshot>('import_append_preview', { playlistId, readId, listIndex });
+export const importSetMatchMetadata = (edits: Record<string, {title:string; artists:string; album?:string}>) =>
+	invoke<void>('import_set_match_metadata', { edits });
 export const importBindSource = (playlistId: string, link: string) =>
 	invoke<SpotifySource>('import_bind_source', { playlistId, link });
 export const importSetAddOnly = (playlistId: string, on: boolean) =>

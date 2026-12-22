@@ -2228,6 +2228,13 @@
 		"switched_to": "Switched to {name}"
 	},
 	"import": {
+		"append_target": "Import destination",
+		"append_new": "Create a new playlist",
+		"append_action": "Append from Spotify",
+		"append_hint": "Only confidently matched missing recordings will be appended. Existing order stays intact. The linked source will be replaced and set to append-only.",
+		"append_source_required": "A complete single Spotify playlist link and the same YouTube Music account are required.",
+		"append_selected": "Append into “{name}”",
+		"append_result": "Added: {added} · Already present: {existing} · Unresolved: {missing}",
 		"bind_source": "Link Spotify playlist",
 		"change_source": "Change Spotify source",
 		"bind_description": "Paste a public Spotify playlist link. Linking does not create another playlist or modify its tracks. Click Update afterwards.",
