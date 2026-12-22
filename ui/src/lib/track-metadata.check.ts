@@ -28,3 +28,12 @@ equal(creditsFromDisplay(duet), collab, 'editor reopens with both bindings');
 equal(validCredits(collab), true, 'valid collaborative artist ids');
 equal(validCredits([{text:'Fake', id:'not-channel'}]), false, 'invalid stored channel rejected');
 equal(creditsFromDisplay(displayTrack(video, {title:'Song', artists:'Artist 1', artistId:id})), [{text:'Artist 1', id}], 'legacy override migration');
+
+const albumSource = {title:'Song', artists:'Artist', album:'Real album', album_id:'MPREoriginal', year:'1999'};
+const extended = displayTrack(albumSource, {title:'Song',artists:'Artist',album:'My edition',year:'2001',lyrics:'Plain text'});
+equal([extended.album,extended.albumId,extended.year], ['My edition',undefined,'2001'], 'edited album does not navigate to wrong album');
+const oldFormat = displayTrack(albumSource, {title:'Changed title',artists:'Artist'});
+equal([oldFormat.album,oldFormat.albumId,oldFormat.year], ['Real album','MPREoriginal','1999'], 'legacy override retains original album and year');
+equal(displayTrack(albumSource,{title:'Song',artists:'Artist',album:'',year:''}).album, '', 'empty field can hide original album');
+const fromQueue = nowTrackSource({videoId:'v',title:'Song',artists:'Artist',streamClient:'test'}, {video_id:'v',...albumSource});
+equal([fromQueue.album_id,fromQueue.year], ['MPREoriginal','1999'], 'player inherits matching queue release metadata');

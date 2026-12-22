@@ -448,18 +448,18 @@
 		{#each columns as c (c)}
 			{#if c === 'album'}
 				<span class="truncate text-xs text-muted-foreground {CELL.album}">
-					{#if song.album_id}
+					{#if display.albumId}
 						<button
 							class="block max-w-full cursor-pointer truncate text-left hover:text-foreground hover:underline"
 							onclick={(e) => {
 								e.stopPropagation();
-								goto(`/album/${encodeURIComponent(song.album_id!)}`);
+								goto(`/album/${encodeURIComponent(display.albumId!)}`);
 							}}
 						>
-							{song.album}
+							{display.album}{display.year ? ` · ${display.year}` : ""}
 						</button>
 					{:else}
-						{song.album ?? ''}
+						{[display.album,display.year].filter(Boolean).join(' · ')}
 					{/if}
 				</span>
 			{:else if c === 'added'}
@@ -566,6 +566,10 @@
 			onAdd={song.unavailable ? undefined : rowAdd}
 			{onRemove}
 			{onReplace}
+			onSelect={selection && selectionKey !== undefined ? () => {
+				selection!.enter();
+				if (!selection!.has(selectionKey)) selection!.toggle(selectionKey!);
+			} : undefined}
 			{removeLabel}
 			{playlistId}
 			{queueIndex}

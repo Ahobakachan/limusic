@@ -239,9 +239,9 @@
 		return cur?.video_id === playback.now?.videoId ? cur : null;
 	});
 	const display = $derived(displayedNow(playback.now, currentSong));
-	const album = $derived(playback.now?.album ?? currentSong?.album);
-	const albumId = $derived(!local ? currentSong?.album_id : undefined);
-	const year = $derived(currentSong?.year);
+	const album = $derived(display?.album);
+	const albumId = $derived(!local ? display?.albumId : undefined);
+	const year = $derived(display?.year);
 
 	// Lyrics and queue, each a sticky switch (lyrics on by default). Below lg there is no room for
 	// either beside a picture this size, so the spotlight is all there is and the switches hide.

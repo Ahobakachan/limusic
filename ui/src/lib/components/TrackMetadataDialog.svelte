@@ -12,6 +12,10 @@
 	let { song }: { song: SongItem } = $props();
 	const initial = untrack(() => displayedSong(song));
 	let title = $state(initial.title);
+	let album = $state(initial.album ?? '');
+	let year = $state(initial.year ?? '');
+	let lyrics = $state(untrack(() => trackOverride(song.video_id)?.lyrics ?? ''));
+
 	let nextCredit = 0;
 	let credits = $state(creditsFromDisplay(initial).map(r => ({ ...r, key: ++nextCredit })));
 	let searchKey = $state<number | null>(null);
@@ -60,7 +64,7 @@
 		error = '';
 		try {
 			saveOverride(song.video_id, reset ? undefined : {
-				title: title.trim(), artists: credits.map(c => c.text.trim()).filter(Boolean).join(' & '),
+				title: title.trim(), album: album.trim(), year: year.trim(), lyrics: lyrics.trim() || undefined, artists: credits.map(c => c.text.trim()).filter(Boolean).join(' & '),
 				artistCredits: credits.filter(c => c.text.trim()).map(c => ({ text: c.text.trim(), id: c.id }))
 			});
 			close();
@@ -98,6 +102,18 @@
 				{t('plus_metadata.title')}
 				<input class="mt-1 w-full rounded-md border bg-background px-3 py-2" bind:value={title} required maxlength="500" />
 			</label>
+			<div class="grid grid-cols-[1fr_6rem] gap-2">
+				<label class="text-sm font-medium">{t('plus_metadata.album')}
+					<input class="mt-1 w-full rounded-md border bg-background px-3 py-2" bind:value={album} maxlength="500" />
+				</label>
+				<label class="text-sm font-medium">{t('plus_metadata.year')}
+					<input class="mt-1 w-full rounded-md border bg-background px-3 py-2" bind:value={year} maxlength="4" pattern="[0-9]{4}" inputmode="numeric"/>
+				</label>
+			</div>
+			<label class="text-sm font-medium">{t('plus_metadata.lyrics')}
+				<textarea class="mt-1 min-h-28 w-full rounded-md border bg-background px-3 py-2" bind:value={lyrics} maxlength="50000"></textarea>
+				<span class="text-xs font-normal text-muted-foreground">{t('plus_metadata.lyrics_hint')}</span>
+			</label>
 			<div class="flex flex-col gap-2">
 				{#each credits as credit, i (credit.key)}
 					<label class="text-sm font-medium">
@@ -130,7 +146,7 @@
 			<div class="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground">
 				{t('plus_metadata.original')}: {song.title} · {song.artists}
 				<Button type="button" variant="ghost" size="sm" onclick={() => {
-					title = song.title;
+					title = song.title; album = song.album ?? ""; year = song.year ?? ""; lyrics = "";
 					credits = creditsFromDisplay(displayTrack(song, { title: song.title, artists: song.artists })).map(r => ({ ...r, key: ++nextCredit }));
 					clearSearch();
 				}}>{t('plus_metadata.use_original')}</Button>

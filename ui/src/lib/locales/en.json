@@ -1,5 +1,17 @@
 {
 	"plus_repair": {
+		"my_uploads": "My uploads",
+		"upload_web": "Open YouTube Music to upload a file",
+		"upload_web_hint": "Use the Upload music menu on the website with the same account, then reload My uploads here. Only upload audio you are authorized to use.",
+		"uploads_more": "More uploads",
+		"uploads_repeat": "The upload list repeated a page. Reload it.",
+		"preview_failed": "The preview audio did not start.",
+		"original_preview": "Play original",
+		"candidate_preview": "Play selected",
+		"preview_resume": "Play",
+		"preview_pause": "Pause",
+		"preview_seek": "Seek preview",
+		"preview_hint": "Separate audio player; the original may be unavailable. The main queue stays unchanged.",
 		"omitted": "YouTube reports {count} more entries than it returned. Entries without data cannot be recovered from this response.",
 		"scan": "Check playlist",
 		"scan_description": "Find unavailable recordings and suggest replacements. Scanning does not modify the playlist.",
@@ -33,6 +45,10 @@
 		"find": "Find replacement"
 	},
 	"plus_metadata": {
+		"album": "Album",
+		"year": "Year",
+		"lyrics": "Custom lyrics",
+		"lyrics_hint": "Plain text for the lyrics panel on this device. Leave empty to use normal providers.",
 		"add_artist": "Add artist",
 		"use_original": "Use original",
 		"cover": "Cover artwork",

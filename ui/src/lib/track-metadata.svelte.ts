@@ -1,7 +1,7 @@
 // Device-local display overrides. Never replace the raw SongItem, its IDs, scrobble data,
 // source file tags, or YouTube metadata.
 import { browser } from '$app/environment';
-import type { SongItem, NowPlaying } from './api';
+import type { SongItem, NowPlaying, Lyrics } from './api';
 import { displayTrack, isChannelId, nowTrackSource, validCredits, type TrackOverride } from './track-metadata';
 
 const KEY = 'limusic-plus:track-metadata:v1';
@@ -13,7 +13,10 @@ function load(): Record<string, TrackOverride> {
 		return Object.fromEntries(Object.entries(data).filter(([, value]) =>
 			value && typeof value.title === 'string' && typeof value.artists === 'string' &&
 			(value.artistId === undefined || (typeof value.artistId === 'string' && isChannelId(value.artistId))) &&
-			(value.artistCredits === undefined || validCredits(value.artistCredits))));
+			(value.artistCredits === undefined || validCredits(value.artistCredits)) &&
+			(value.album === undefined || typeof value.album === 'string') &&
+			(value.year === undefined || typeof value.year === 'string' && /^(?:[0-9]{4})?$/.test(value.year)) &&
+			(value.lyrics === undefined || typeof value.lyrics === 'string' && value.lyrics.length <= 50000)));
 	} catch { return {}; }
 }
 let overrides = $state<Record<string, TrackOverride>>(load());
@@ -34,4 +37,12 @@ export function saveOverride(id: string, value?: TrackOverride) {
 	// Persist before updating the view. A quota or disk error stays visible to the editor.
 	localStorage.setItem(KEY, JSON.stringify(next));
 	overrides = next;
+}
+
+/** Plain-text, private lyrics never submitted to any provider. */
+export function localLyrics(id: string): Lyrics | undefined {
+	const text = trackOverride(id)?.lyrics;
+	if (!text?.trim()) return undefined;
+	return { source: 'Local', provider: 'local-override', synced: false, instrumental: false,
+		lines: text.split(/\r?\n/).map(text => ({text})), pinned: true, offset_ms: 0 };
 }

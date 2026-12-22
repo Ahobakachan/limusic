@@ -41,6 +41,7 @@
 	import { availableColumns, fitColumns } from '$lib/trackcolumns';
 	import TrackSelectionBar from '$lib/components/TrackSelectionBar.svelte';
 	import TrackSelectButton from '$lib/components/TrackSelectButton.svelte';
+	import { displayedSong } from '$lib/track-metadata.svelte';
 	import { trackSelection } from '$lib/selection.svelte';
 	import { subtitleCount, withSubtitleCount } from '$lib/trackcount';
 	import EditPlaylistDialog from '$lib/components/EditPlaylistDialog.svelte';
@@ -159,12 +160,8 @@
 		const pid = id, epoch = auth.epoch;
 		const current = () => pid === id && epoch === auth.epoch;
 		return {
-			hold() {
-				if (!current() || selection.active || selection.visibleKeys[n] !== key) return false;
-				selection.enter();
-				if (!selection.has(key)) selection.toggle(key);
-				return true;
-			},
+			// A mouse hold never consumes a later drag; selection is opened from the row menu.
+			hold: () => false,
 			beginDrag() {
 				if (!current() || !rowDraggable(n) || selection.visibleKeys[n] !== key || shown[n]?.set_video_id !== item.set_video_id) return false;
 				const ids = selection.active ? selectedIds() : new Set<string>();
@@ -350,11 +347,15 @@
 				throw new Error(t('selection.move_stale'));
 			// Check the catalog candidate before inserting, then identify the newly added occurrence
 			// even if the playlist already contains another copy of that video.
-			const details = await api.song(candidate.video_id);
-			if (!current() || details.video_id !== candidate.video_id || details.unavailable) throw new Error(t('plus_repair.candidate_failed'));
+			if (candidate.is_upload) {
+				await api.repairVerifyUpload(candidate.video_id);
+			} else {
+				const details = await api.song(candidate.video_id);
+				if (!current() || details.video_id !== candidate.video_id || details.unavailable) throw new Error(t('plus_repair.candidate_failed'));
+			}
 			// A batch must not substitute a row with a candidate the account's player refuses.
 			// This is still a catalog check, not a proof of stream decoding.
-			if (batchTarget) {
+			if (batchTarget && !candidate.is_upload) {
 				const probe = await api.repairProbe(candidate.video_id);
 				if (!current() || probe.status !== 'OK') throw new Error(probe.reason ?? t('plus_repair.candidate_failed'));
 			}
@@ -654,7 +655,7 @@
 	// the user has chosen. Not Date added on a collaborative playlist: the value it reads is what
 	// "Top voted" sorts by, and it was only ever checked to be the add time where nobody votes.
 	const availCols = $derived(
-		availableColumns(pl?.items ?? []).filter((c) => c !== 'added' || !pl?.collaborative)
+		availableColumns((pl?.items ?? []).map(item => ({...item, album: displayedSong(item).album || displayedSong(item).year}))).filter((c) => c !== 'added' || !pl?.collaborative)
 	);
 	let listPx = $state(0);
 	const cols = $derived(fitColumns(availCols.filter((c) => chosen.list.includes(c)), listPx));

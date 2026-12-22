@@ -74,6 +74,7 @@
 	import { currentLocale, t } from '$lib/i18n.svelte';
 	import { appearance } from '$lib/theme.svelte';
 	import * as Popover from '$lib/components/ui/popover';
+	import { localLyrics, trackOverride } from '$lib/track-metadata.svelte';
 	import LyricsSourcePicker from './LyricsSourcePicker.svelte';
 	import KaraokeButton from './KaraokeButton.svelte';
 	import LyricsFileButton from './LyricsFileButton.svelte';
@@ -159,6 +160,9 @@
 
 	// videoId of the fetch whose result is (or will be) shown — guards stale responses.
 	let requested = '';
+	let lastCustom: string | undefined;
+	let requestGeneration = 0;
+	const hasLocalLyrics = $derived(!!playback.now && !!trackOverride(playback.now.videoId)?.lyrics?.trim());
 
 	// Shared with the line under the now-playing cover, which writes and reads the same answer.
 	const ask = (now: NonNullable<typeof playback.now>) =>
@@ -167,7 +171,7 @@
 	// The cache brought this song's lyrics up to date behind the ones on screen (`refresh_stale`):
 	// swap them in where they are, with no loading state and no jump.
 	$effect(() => {
-		if (preview) return;
+		if (preview || hasLocalLyrics) return;
 		const sub = api.onLyricsUpdated((id) => {
 			const now = playback.now;
 			if (!now || now.videoId !== id || requested !== id) return;
@@ -196,20 +200,29 @@
 			loading = false;
 			return;
 		}
-		if (now.videoId === requested) return;
+		const custom = trackOverride(now.videoId)?.lyrics;
+		if (now.videoId === requested && custom === lastCustom) return;
+		lastCustom = custom;
 		const id = (requested = now.videoId);
+		const g = ++requestGeneration;
+		const local = localLyrics(id);
+		if (local) {
+			lyrics = local; missing = false; loading = false; hasScrolled = false;
+			setNowLyrics(id, local);
+			return;
+		}
 		loading = true;
 		lyrics = null;
 		ask(now)
 			.then((l) => {
-				if (requested !== id) return;
+				if (requested !== id || requestGeneration !== g) return;
 				lyrics = l;
 				missing = !l || l.instrumental;
 				loading = false;
 				hasScrolled = false; // first positioning on a new track is an instant jump
 			})
 			.catch(() => {
-				if (requested !== id) return;
+				if (requested !== id || requestGeneration !== g) return;
 				missing = true;
 				loading = false;
 			});
@@ -699,7 +712,7 @@
 	<div class="mt-3 flex items-center gap-1 border-t border-border/60 px-4 pt-2 pb-1.5 text-xs text-muted-foreground">
 		<!-- The source is the switch (#23): a popover with every provider's answer for this song. -->
 		<div class="flex min-w-0 flex-1">
-			<LyricsSourcePicker {lyrics} {track} bind:open={pickerOpen} onchange={onPicked} />
+			{#if hasLocalLyrics}<span>{t("plus_metadata.lyrics")}</span>{:else}<LyricsSourcePicker {lyrics} {track} bind:open={pickerOpen} onchange={onPicked} />{/if}
 		</div>
 		<!-- Each only on lyrics that have something for it, so neither sits there dead. The mini
 		     player has no footer and follows whatever was chosen here. -->

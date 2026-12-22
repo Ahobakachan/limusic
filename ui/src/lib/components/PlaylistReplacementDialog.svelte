@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import RepairPreview from '$lib/components/RepairPreview.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as api from '$lib/api';
 	import type { SongItem } from '$lib/api';
@@ -8,6 +9,7 @@
 	import { displayedSong } from '$lib/track-metadata.svelte';
 	import { thumb } from '$lib/thumb';
 	import { t } from '$lib/i18n.svelte';
+	import { auth } from '$lib/player.svelte';
 
 	let { original, onClose, replace, busy }: {
 		original: SongItem; onClose: () => void;
@@ -19,17 +21,40 @@
 	let loading = $state(false);
 	let error = $state('');
 	let generation = 0;
+	let source = $state<'catalog'|'uploads'>('catalog');
+	let uploadRows = $state<SongItem[]>([]);
+	let continuation = $state<string | undefined>();
+	let seenTokens = new Set<string>();
+
 	onMount(() => {
 		const display = displayedSong(original);
 		query = [display.artists, display.title].filter(Boolean).join(' ');
 		void search();
 		return () => { generation++; };
 	});
+	async function loadUploads(more = false) {
+		if (busy || loading || !auth.account?.signedIn) return;
+		const g = ++generation, epoch = auth.epoch;
+		source = 'uploads'; loading = true; error = ''; selected = null;
+		if (!more) { uploadRows = []; results = []; continuation = undefined; seenTokens.clear(); }
+		try {
+			const token = more ? continuation : undefined;
+			if (token && seenTokens.has(token)) throw new Error(t('plus_repair.uploads_repeat'));
+			const page = token ? await api.getPlaylistMore(token) : await api.getPlaylist(api.LIBRARY_UPLOADS_ID);
+			if (g !== generation || epoch !== auth.epoch) return;
+			if (token) seenTokens.add(token);
+			uploadRows = [...uploadRows, ...page.items.filter(s => s.is_upload)];
+			continuation = page.continuation;
+			const display = displayedSong(original);
+			results = replacementCandidates({...original,title:display.title,artists:display.artists},uploadRows);
+		} catch(e) { if (g === generation) error = String(e); }
+		finally { if (g === generation) loading = false; }
+	}
 	async function search() {
 		const q = query.trim();
 		if (!q || busy) return;
 		const g = ++generation;
-		error = ''; loading = true; selected = null; results = [];
+		source = 'catalog'; error = ''; loading = true; selected = null; results = [];
 		try {
 			const [songs, videos] = await Promise.allSettled([api.search(q), api.searchVideos(q)]);
 			if (g !== generation) return;
@@ -53,10 +78,18 @@
 			<Dialog.Title>{t('plus_repair.find')}</Dialog.Title>
 			<Dialog.Description>{t('plus_repair.choose')} — {original.artists} — {original.title}</Dialog.Description>
 		</Dialog.Header>
+		<RepairPreview {original} candidate={selected} disabled={busy} />
 		<form class="flex gap-2" onsubmit={e => { e.preventDefault(); void search(); }}>
 			<input aria-label={t('plus_repair.find')} class="min-w-0 flex-1 rounded border bg-background px-3 py-2" bind:value={query} disabled={busy}/>
 			<Button type="submit" disabled={busy || loading || !query.trim()}>{t('plus_repair.search')}</Button>
 		</form>
+		{#if auth.account?.signedIn}
+			<div class="flex flex-wrap gap-2">
+				<Button size="sm" variant="outline" disabled={busy || loading} onclick={() => loadUploads()}>{t('plus_repair.my_uploads')}</Button>
+				<Button size="sm" variant="ghost" disabled={busy} onclick={() => api.openExternal('https://music.youtube.com/').catch(e => error=String(e))}>{t('plus_repair.upload_web')}</Button>
+			</div>
+			{#if source === 'uploads'}<p class="text-xs text-muted-foreground">{t('plus_repair.upload_web_hint')}</p>{/if}
+		{/if}
 		{#if loading}<p role="status">{t('common.loading')}</p>{/if}
 		{#if error}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
 		{#if !loading && !results.length && !error}<p class="text-sm text-muted-foreground">{t('plus_repair.no_results')}</p>{/if}
@@ -70,6 +103,9 @@
 				</button>
 			{/each}
 		</div>
+		{#if source === 'uploads' && continuation}
+			<Button variant="outline" size="sm" disabled={loading || busy} onclick={() => loadUploads(true)}>{t('plus_repair.uploads_more')}</Button>
+		{/if}
 		<p class="text-xs text-muted-foreground">{t('plus_repair.safe_replace')}</p>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={onClose} disabled={busy}>{t('common.close')}</Button>

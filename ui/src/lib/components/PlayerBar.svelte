@@ -128,7 +128,7 @@
 	// The title links to the song's album (there is no per-song page). Local files carry no
 	// album_id, so their title stays plain text.
 	const albumId = $derived(
-		currentSong && !api.isLocalId(currentSong.video_id) ? currentSong.album_id : undefined
+		currentSong && !api.isLocalId(currentSong.video_id) ? display?.albumId : undefined
 	);
 
 	// Seek: while dragging, hold a local value so incoming mpv position ticks can't yank the thumb

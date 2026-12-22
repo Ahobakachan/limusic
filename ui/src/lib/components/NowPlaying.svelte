@@ -190,9 +190,9 @@
 	});
 	const display = $derived(displayedNow(playback.now, currentSong));
 	const local = $derived(!!playback.now && api.isLocalId(playback.now.videoId));
-	const albumId = $derived(!local ? currentSong?.album_id : undefined);
-	const album = $derived(playback.now?.album ?? currentSong?.album);
-	const year = $derived(currentSong?.year);
+	const albumId = $derived(!local ? display?.albumId : undefined);
+	const album = $derived(display?.album);
+	const year = $derived(display?.year);
 
 	// Pop the heart once on a like (not an unlike); the animation's end re-arms it.
 	let justLiked = $state(false);

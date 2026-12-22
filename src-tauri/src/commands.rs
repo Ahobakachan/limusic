@@ -62,6 +62,16 @@ pub async fn repair_search(state: St<'_>, query: String) -> Result<Vec<SongItem>
     crate::import::repair_search(&state, &query).await
 }
 
+/// Verify resolution of the selected private upload without starting playback.
+#[tauri::command]
+pub async fn repair_verify_upload(state: St<'_>, video_id: String) -> Result<(), String> {
+    if !state.it.is_logged_in() || video_id.is_empty() || video_id.len() > 128 ||
+        !video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("invalid_upload".into());
+    }
+    state.resolve(&video_id, true, 0).await.map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Unfiltered search → categorized sections for the search page. `record_history` as in [`search`].
 #[tauri::command]
 pub async fn search_all(

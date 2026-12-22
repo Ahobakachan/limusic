@@ -7,6 +7,9 @@ export interface TrackOverride {
 	artistId?: string;
 	/** Explicit separately bound artist credits; old single-artist overrides still load. */
 	artistCredits?: ArtistRun[];
+	album?: string;
+	year?: string;
+	lyrics?: string;
 }
 export interface DisplayTrack {
 	title: string;
@@ -15,8 +18,11 @@ export interface DisplayTrack {
 	/** When the name has no verified channel, offer search rather than a false link. */
 	searchArtist: boolean;
 	inferred: boolean;
+	album?: string;
+	albumId?: string;
+	year?: string;
 }
-type Source = Pick<SongItem, 'title' | 'artists' | 'artist_runs' | 'artist_id' | 'is_video' | 'is_upload' | 'album'>;
+type Source = Pick<SongItem, 'title' | 'artists' | 'artist_runs' | 'artist_id' | 'is_video' | 'is_upload' | 'album' | 'album_id' | 'year'>;
 
 const nameKey = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 export const isChannelId = (id: string) => /^UC[A-Za-z0-9_-]{22}$/.test(id);
@@ -39,13 +45,19 @@ export function validCredits(value: unknown): value is ArtistRun[] {
 
 export function displayTrack(source: Source, override?: TrackOverride): DisplayTrack {
 	const originalArtist = source.artists ?? '';
+	const album = override?.album ?? source.album;
+	const release = {
+		album, albumId: album === source.album ? source.album_id : undefined,
+		year: override?.year ?? source.year
+	};
+
 	const originalRuns = source.artist_runs?.length ? source.artist_runs :
 		source.artist_id && originalArtist ? [{ text: originalArtist, id: source.artist_id }] : undefined;
 	if (override) {
 		const runs = override.artistCredits ? creditRuns(override.artistCredits) : override.artistId ? [{ text: override.artists, id: override.artistId }] :
 			nameKey(override.artists) === nameKey(originalArtist) ? originalRuns : undefined;
 		return {
-			title: override.title, artists: override.artists, runs,
+			...release, title: override.title, artists: override.artists, runs,
 			searchArtist: !!override.artists && !runs?.some(r => r.id), inferred: false
 		};
 	}
@@ -56,15 +68,15 @@ export function displayTrack(source: Source, override?: TrackOverride): DisplayT
 	const [artist, track] = parts.map(p => p.trim());
 	if (parts.length === 2 && artist && track) {
 		if (nameKey(artist) === nameKey(originalArtist)) {
-			return { title: track, artists: originalArtist, runs: originalRuns,
+			return { ...release, title: track, artists: originalArtist, runs: originalRuns,
 				searchArtist: !originalRuns?.some(r => r.id), inferred: false };
 		}
 		if (!source.album && ((source.is_video && !source.is_upload) ||
 			(source.is_upload && !originalArtist.trim()))) {
-			return { title: track, artists: artist, searchArtist: true, inferred: true };
+			return { ...release, title: track, artists: artist, searchArtist: true, inferred: true };
 		}
 	}
-	return { title, artists: originalArtist, runs: originalRuns,
+	return { ...release, title, artists: originalArtist, runs: originalRuns,
 		searchArtist: !!originalArtist.trim() && !originalRuns?.some(r => r.id), inferred: false };
 }
 
@@ -76,7 +88,7 @@ export function nowTrackSource(now: NowPlaying, row?: SongItem | null): Source &
 		artist_runs: now.artistRuns ?? match?.artist_runs,
 		artist_id: now.artistId ?? match?.artist_id,
 		is_video: now.isVideo ?? match?.is_video, is_upload: match?.is_upload,
-		album: now.album ?? match?.album ?? undefined
+		album: now.album ?? match?.album ?? undefined, album_id: match?.album_id, year: match?.year
 	};
 }
 

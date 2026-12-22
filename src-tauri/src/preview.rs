@@ -85,3 +85,40 @@ pub fn preview_volume(preview: State<'_, Preview>, volume: i64) {
         let _ = p.set_volume(volume);
     }
 }
+
+/// Read the isolated preview's transport without touching the main queue.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewState {
+    position: Option<f64>,
+    duration: Option<f64>,
+    paused: bool,
+    idle: bool,
+}
+
+#[tauri::command]
+pub fn preview_state(preview: State<'_, Preview>) -> Option<PreviewState> {
+    let slot = preview.player.lock().unwrap();
+    let p = slot.as_ref()?;
+    Some(PreviewState {
+        position: p.clock(),
+        duration: p.duration(),
+        paused: p.is_paused(),
+        idle: p.is_idle(),
+    })
+}
+
+#[tauri::command]
+pub fn preview_seek(preview: State<'_, Preview>, position: f64) -> Result<(), String> {
+    if !position.is_finite() || position < 0.0 { return Err("invalid_position".into()); }
+    let slot = preview.player.lock().unwrap();
+    let p = slot.as_ref().ok_or("preview_not_started")?;
+    p.seek(position.min(p.duration().unwrap_or(position))).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn preview_pause(preview: State<'_, Preview>, paused: bool) -> Result<(), String> {
+    let slot = preview.player.lock().unwrap();
+    let p = slot.as_ref().ok_or("preview_not_started")?;
+    (if paused { p.pause() } else { p.play() }).map_err(|e| e.to_string())
+}

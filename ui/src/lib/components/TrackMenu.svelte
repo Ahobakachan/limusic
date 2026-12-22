@@ -70,6 +70,7 @@
 		onAdd,
 		onRemove,
 		onReplace,
+		onSelect,
 		removeLabel = t('player.remove_from_playlist'),
 		playlistId,
 		queueIndex,
@@ -84,6 +85,7 @@
 		/** Adds a remove menu item (label via `removeLabel`). */
 		onRemove?: () => void;
 		onReplace?: () => void;
+		onSelect?: () => void;
 		removeLabel?: string;
 		/**
 		 * The playlist this row is *playing from* (the queue's `sourceId`), which gets the row its
@@ -261,6 +263,12 @@
 		{@attach toBody}
 		{@attach fitMenu(anchor)}
 	>
+		{#if onSelect}
+			<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+				onclick={(e) => run(e, onSelect)}>
+				<HugeiconsIcon icon={UserListIcon} class="h-4 w-4" /> {t('selection.enter')}
+			</button>
+		{/if}
 		{#if !isLocal}
 			<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
 				onclick={(e) => run(e, () => { if (onReplace) onReplace(); else void goto(replacementSearchUrl(display)); })}>
@@ -366,10 +374,10 @@
 		{/if}
 		<!-- Local files carry no album_id (local.rs). Checked here too: a queue restored from before
 		     that changed still has one on its rows, and it would open a page this menu shouldn't offer. -->
-		{#if song.album_id && !isLocal}
+		{#if display.albumId && !isLocal}
 			<button
 				class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
-				onclick={(e) => run(e, () => goto(`/album/${encodeURIComponent(song.album_id!)}`))}
+				onclick={(e) => run(e, () => goto(`/album/${encodeURIComponent(display.albumId!)}`))}
 			>
 				<HugeiconsIcon icon={Vynil02Icon} class="h-4 w-4" /> {t('player.go_to_album')}
 			</button>

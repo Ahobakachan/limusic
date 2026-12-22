@@ -1124,6 +1124,11 @@ impl Player {
         self.decks.speed()
     }
 
+    /// Duration of the loaded media, in seconds, when mpv knows it.
+    pub fn duration(&self) -> Option<f64> {
+        self.mpv().get_property::<f64>("duration").ok().filter(|d| d.is_finite() && *d > 0.0)
+    }
+
     /// Where the audio being heard is right now, in seconds, for a caller that has to stamp an
     /// instant (the lyric editor's taps). `None` with nothing loaded.
     ///

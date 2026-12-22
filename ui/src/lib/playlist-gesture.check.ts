@@ -15,9 +15,10 @@ Object.assign(globalThis, {
 	requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}
 });
 let holds=0, drags=0, aims=0, drops=0, cancels=0;
+let allowHold=true;
 const destroy=playlistGesture(node as unknown as HTMLElement, index => {
 	ok(index===12,'correct occurrence index');
-	return {hold:()=>{holds++;return true;},beginDrag:()=>{drags++;return true;},aim:()=>{aims++;},drop:()=>{drops++;},cancel:()=>{cancels++;}};
+	return {hold:()=>{if (!allowHold) return false; holds++;return true;},beginDrag:()=>{drags++;return true;},aim:()=>{aims++;},drop:()=>{drops++;},cancel:()=>{cancels++;}};
 });
 const ev=(type:string, extra={})=>Object.assign(new Event(type,{cancelable:true}),{button:0,buttons:1,clientX:10,clientY:20,detail:1,...extra});
 node.dispatchEvent(ev('mousedown'));
@@ -40,5 +41,13 @@ win.dispatchEvent(ev('mousemove',{clientY:40}));
 win.dispatchEvent(ev('keydown',{key:'Escape'}));
 win.dispatchEvent(ev('mouseup',{buttons:0}));
 ok(drops===1 && cancels>=3,'Escape cancels drag');
+// Playlist deliberately leaves hold unclaimed: even a long stationary mouse press may start a drag.
+allowHold=false;
+node.dispatchEvent(ev('mousedown'));
+callback?.();
+win.dispatchEvent(ev('mousemove',{clientY:45}));
+win.dispatchEvent(ev('mouseup',{clientY:45,buttons:0}));
+const lateDragClick=ev('click');node.dispatchEvent(lateDragClick);
+ok(drops===2 && lateDragClick.defaultPrevented,'menu selection never consumes a delayed drag');
 destroy();
-console.log('ok: whole-row hold/drag lifecycle');
+console.log('ok: whole-row hold/drag lifecycle and menu-only selection');

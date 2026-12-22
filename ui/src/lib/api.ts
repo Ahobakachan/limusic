@@ -393,6 +393,7 @@ export const search = (query: string, recordHistory = false) =>
 export const searchVideos = (query: string) => invoke<SongItem[]>('search_videos', { query });
 /** One song or video by id, title and art included (a pasted YouTube link). */
 export const song = (videoId: string) => invoke<SongItem>('song', { videoId });
+export const repairVerifyUpload = (videoId: string) => invoke<void>('repair_verify_upload', { videoId });
 export const repairSearch = (query: string) => invoke<SongItem[]>('repair_search', { query });
 export const repairProbe = (videoId: string) => invoke<{ status: string; reason?: string }>('repair_probe', { videoId });
 /** Unfiltered search → categorized sections. */
@@ -984,6 +985,9 @@ export const copyRecapCard = (png: Uint8Array) => invoke<void>('copy_recap_card'
 export const previewPlay = (videoId: string, isUpload: boolean, durationSecs: number, at: number) =>
 	invoke<void>('preview_play', { videoId, isUpload, durationSecs, at });
 export const previewStop = () => invoke<void>('preview_stop');
+export const previewState = () => invoke<{position: number | null; duration: number | null; paused: boolean; idle: boolean} | null>('preview_state');
+export const previewSeek = (position: number) => invoke<void>('preview_seek', { position });
+export const previewPause = (paused: boolean) => invoke<void>('preview_pause', { paused });
 /** The soundtrack's own level, 0-100. The main player's volume is left alone. */
 export const previewVolume = (volume: number) => invoke<void>('preview_volume', { volume });
 /** The `limit` most played artists of all time, on the stats page's counts. Home's Familiar Artists. */

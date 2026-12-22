@@ -6,6 +6,7 @@
 	import * as api from '$lib/api';
 	import { playback, ui } from '$lib/player.svelte';
 	import { showVideo } from '$lib/video.svelte';
+	import { localLyrics } from '$lib/track-metadata.svelte';
 	import { lyricsFor, nowLyrics, setNowLyrics } from '$lib/nowlyrics.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import { glowing, letters, sweep } from '$lib/lyricmotion';
@@ -25,7 +26,10 @@
 	// it is open, and `lyricsFor` makes the two one request.
 	$effect(() => {
 		const now = playback.now;
-		if (!now || nowLyrics.id === now.videoId) return;
+		if (!now) return;
+		const custom = localLyrics(now.videoId);
+		if (custom) return;
+		if (nowLyrics.id === now.videoId && nowLyrics.lyrics?.provider !== 'local-override') return;
 		lyricsFor(now).then((l) => setNowLyrics(now.videoId, l), () => {});
 	});
 	// The cache brought the song's lyrics up to date behind the ones on screen (`refresh_stale`).
@@ -37,7 +41,7 @@
 		return () => void sub.then((u) => u());
 	});
 
-	const lyrics = $derived(nowLyrics.id === playback.now?.videoId ? nowLyrics.lyrics : null);
+	const lyrics = $derived(playback.now ? (localLyrics(playback.now.videoId) ?? (nowLyrics.id === playback.now.videoId && nowLyrics.lyrics?.provider !== "local-override" ? nowLyrics.lyrics : null)) : null);
 	const lines = $derived(lyrics?.synced && !lyrics.instrumental ? lyrics.lines : null);
 	// The frame clock is for the sweep and nothing else (docs/UI-PERFORMANCE.md), and theater mode
 	// covers this view.
