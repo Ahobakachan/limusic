@@ -4,6 +4,7 @@
 		"find": "Find replacement"
 	},
 	"plus_metadata": {
+		"add_artist": "Add artist",
 		"use_original": "Use original",
 		"cover": "Cover artwork",
 		"reset_cover": "Remove custom cover",
@@ -135,6 +136,8 @@
 		"lyrics_hint": "Lyrics. Karaoke is on, and its switch is at the bottom of the lyrics."
 	},
 	"selection": {
+		"move_not_confirmed": "The saved order could not be confirmed. Reloaded the actual playlist order.",
+		"drag_handle": "Drag to reorder",
 		"move_load_all": "Load all to move tracks",
 		"move_position": "Move to position",
 		"move_saving": "Saving order…",

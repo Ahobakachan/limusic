@@ -3,6 +3,7 @@
 	import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/svelte';
 	import {
 		FavouriteIcon,
+		DragDropVerticalIcon,
 		PauseIcon,
 		PlayIcon,
 		PlayListAddIcon,
@@ -52,6 +53,7 @@
 		inLibraryList = false,
 		selection,
 		selectionKey,
+		reorderable = false,
 		lazy = false,
 		trailing
 	}: {
@@ -100,6 +102,8 @@
 		/** Optional list-owned selection; the key identifies this occurrence, not the song. */
 		selection?: TrackSelection;
 		selectionKey?: string;
+		/** Dedicated reorder handle, keeping the title/cover free for a hold. */
+		reorderable?: boolean;
 		/**
 		 * For a list that mounts every row it has and grows without bound (Library ▸ Songs, Local
 		 * music, History, all three paginated by an IntersectionObserver): lets the browser skip the
@@ -320,15 +324,18 @@
 		<div class="flex min-w-0 shrink-0 items-center gap-3">
 			{#if index !== undefined}
 				<span
-					class="relative w-5 shrink-0 text-center text-xs {active
+					draggable={reorderable}
+					data-reorder-handle={reorderable ? 'true' : undefined}
+					title={reorderable ? t('selection.drag_handle') : undefined}
+					class="relative w-5 shrink-0 text-center text-xs {reorderable ? 'cursor-grab active:cursor-grabbing' : ''} {active
 						? 'text-primary'
 						: 'text-muted-foreground'}"
 				>
 					<!-- Kept in flow on the playing row too, invisible: it is what sizes the column. -->
-					<span class={song.unavailable ? '' : active ? 'invisible' : selectable ? '' : 'group-hover:invisible'}>
+					<span class={reorderable ? 'group-hover:invisible' : song.unavailable ? '' : active ? 'invisible' : selectable ? '' : 'group-hover:invisible'}>
 						{index + 1}
 					</span>
-					{#if active && !song.unavailable}
+					{#if active && !song.unavailable && !reorderable}
 						<!-- The playing row's mark in place of its number. Still, on purpose: anything that
 						     loops keeps the compositor from ever idling while a track plays. -->
 						<HugeiconsIcon
@@ -336,7 +343,9 @@
 							class="absolute inset-0 m-auto h-3.5 w-3.5 {selectable ? '' : 'group-hover:invisible'}"
 						/>
 					{/if}
-					{#if song.unavailable}
+					{#if reorderable}
+						<HugeiconsIcon icon={DragDropVerticalIcon} class="invisible absolute inset-0 m-auto h-4 w-4 group-hover:visible" />
+					{:else if song.unavailable}
 						<!-- Keep the original position visible; no fake play icon. -->
 					{:else if togglesPause}
 						<!-- Same slot, but a pause mark: this row pauses the track instead of restarting it. -->
@@ -356,7 +365,7 @@
 			{/if}
 			{#if !hideThumb}
 				{#if artwork.url || song.thumbnail}
-					<img src={artwork.url ?? thumb(song.thumbnail, 96)} alt="" class="h-10 w-10 shrink-0 rounded-md object-cover" loading="lazy" />
+					<img src={artwork.url ?? thumb(song.thumbnail, 96)} alt="" draggable="false" class="h-10 w-10 shrink-0 rounded-md object-cover" loading="lazy" />
 				{:else}
 					<!-- An untagged file has no artwork of its own. The logo keeps the row aligned with
 					     its neighbours. -->

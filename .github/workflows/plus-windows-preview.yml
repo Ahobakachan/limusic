@@ -227,6 +227,7 @@ jobs:
           set -euo pipefail
           (cd ui && pnpm check && pnpm test && pnpm build)
           cargo test --locked -p innertube --lib greyed_playlist_song_keeps_identity_and_availability
+          cargo test --locked -p innertube --lib duplicate_add_is_rejected
           tauri build --bundles nsis,msi --config '{"build":{"beforeBuildCommand":""}}'
       - name: Verify native import table
         shell: pwsh

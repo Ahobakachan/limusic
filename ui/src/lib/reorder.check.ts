@@ -4,7 +4,7 @@
 //
 // Prints "ok" and exits 0, or throws on the first broken invariant.
 import type { SongItem } from './api.ts';
-import { canDropAt, reorder, successorId } from './reorder.ts';
+import { canDropAt, reorder, successorId, orderReadbackStatus } from './reorder.ts';
 
 function ok(cond: boolean, what: string): void {
 	if (!cond) throw new Error(`FAIL: ${what}`);
@@ -97,3 +97,10 @@ console.log(`ok: ${cases} group-move/position cases`);
 ok(canDropGroupAt(items, new Set(['sv_c', 'sv_d']), 2, true) === false, 'selected suffix cannot anchor an unloaded end');
 ok(canDropGroupAt(items, new Set(['sv_b']), 1, true) === true, 'skip selected row to known anchor');
 ok(canDropGroupAt(itemsMissing, new Set(['sv_a']), 0, false) === false, 'unknown successor rejected');
+
+ok(orderReadbackStatus(end, items, false, true) === 'different', 'HTTP OK with unchanged order is not a saved move');
+ok(orderReadbackStatus(end, end.slice(0, 2), true, true) === 'more', 'page through confirmed prefix');
+ok(orderReadbackStatus(end, end, false, true) === 'match', 'complete saved order matches');
+ok(orderReadbackStatus(end.slice(0, 2), end, false, false) === 'match', 'known partial order matches');
+ok(orderReadbackStatus([song('a','1'), song('a','2')], [song('a','2'), song('a','1')], false, true) === 'different', 'duplicate occurrences verified separately');
+ok(orderReadbackStatus(end, end.slice(0,2), false, true) === 'different', 'missing rows not accepted');

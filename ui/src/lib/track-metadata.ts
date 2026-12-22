@@ -5,6 +5,8 @@ export interface TrackOverride {
 	title: string;
 	artists: string;
 	artistId?: string;
+	/** Explicit separately bound artist credits; old single-artist overrides still load. */
+	artistCredits?: ArtistRun[];
 }
 export interface DisplayTrack {
 	title: string;
@@ -19,12 +21,28 @@ type Source = Pick<SongItem, 'title' | 'artists' | 'artist_runs' | 'artist_id' |
 const nameKey = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 export const isChannelId = (id: string) => /^UC[A-Za-z0-9_-]{22}$/.test(id);
 
+/** Each result is bound independently, separators are presentation only. */
+export function creditRuns(credits: ArtistRun[]): ArtistRun[] {
+	return credits.flatMap((credit, i) => i ? [{ text: ' & ' }, credit] : [credit]);
+}
+
+/** Preserve known individual channel links when opening an existing collaboration. */
+export function creditsFromDisplay(display: DisplayTrack): ArtistRun[] {
+	const credits = display.runs?.filter(r => r.id || !/^[\s&,·•]+$/.test(r.text) && !/^\s*(?:feat\.?|ft\.?|and|x)\s*$/i.test(r.text));
+	return credits?.length ? credits.map(r => ({ text: r.text.trim(), id: r.id })) : [{ text: display.artists }];
+}
+
+export function validCredits(value: unknown): value is ArtistRun[] {
+	return Array.isArray(value) && value.length <= 30 && value.every(r => r && typeof r.text === 'string' &&
+		!!r.text.trim() && (r.id === undefined || (typeof r.id === 'string' && isChannelId(r.id))));
+}
+
 export function displayTrack(source: Source, override?: TrackOverride): DisplayTrack {
 	const originalArtist = source.artists ?? '';
 	const originalRuns = source.artist_runs?.length ? source.artist_runs :
 		source.artist_id && originalArtist ? [{ text: originalArtist, id: source.artist_id }] : undefined;
 	if (override) {
-		const runs = override.artistId ? [{ text: override.artists, id: override.artistId }] :
+		const runs = override.artistCredits ? creditRuns(override.artistCredits) : override.artistId ? [{ text: override.artists, id: override.artistId }] :
 			nameKey(override.artists) === nameKey(originalArtist) ? originalRuns : undefined;
 		return {
 			title: override.title, artists: override.artists, runs,

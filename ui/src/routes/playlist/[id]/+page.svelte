@@ -51,7 +51,7 @@
 	import { ON_REPEAT_ID } from '$lib/api';
 	import type { BrowseItem, PlaylistPage, SongItem } from '$lib/api';
 	import { dragScroll, PLAYLIST_ROW_MIME } from '$lib/dnd';
-	import { canDropAt, reorder, successorId, planGroupMove, groupPositionBoundary, canDropGroupAt } from '$lib/reorder';
+	import { canDropAt, reorder, successorId, planGroupMove, groupPositionBoundary, canDropGroupAt, orderReadbackStatus } from '$lib/reorder';
 	import { getCached, putCached, invalidateCachedPrefix } from '$lib/pagecache';
 	import { thumb } from '$lib/thumb';
 	import { appearance } from '$lib/theme.svelte';
@@ -152,7 +152,8 @@
 		// A child's drag bubbles here too (the cover art is a native image drag), so check the row
 		// is reorderable at all, not just `draggable`: with a filter or a sort, `n` is not an index
 		// into `pl.items`.
-		if (!e.dataTransfer || !rowDraggable(n)) { e.preventDefault(); return; }
+		if (!e.dataTransfer || !rowDraggable(n) ||
+			(!selection.active && !(e.target instanceof Element && e.target.closest('[data-reorder-handle="true"]')))) { e.preventDefault(); return; }
 		if (selection.active) {
 			const ids = selectedIds();
 			if (!ids || !ids.has(shown[n].set_video_id!)) { e.preventDefault(); return; }
@@ -188,41 +189,54 @@
 		clearDrag();
 	}
 
+	// Read the actual saved order back from the account (or local DB). Never persist a speculative
+	// order in the page cache: a 200 response may have applied nothing. A retry is read-only.
+	async function confirmMovedOrder(pid: string, epoch: number, expected: SongItem[], complete: boolean) {
+		for (let attempt = 0; attempt < 2; attempt++) {
+			if (attempt) await new Promise(resolve => setTimeout(resolve, 750));
+			if (epoch !== auth.epoch || pid !== id) return;
+			let fresh = await api.getPlaylist(pid, 'default', false);
+			const tokens = new Set<string>();
+			while (orderReadbackStatus(expected, fresh.items, !!fresh.continuation, complete) === 'more') {
+				if (epoch !== auth.epoch || pid !== id) return;
+				const token = fresh.continuation!;
+				if (tokens.has(token)) break;
+				tokens.add(token);
+				const more = await api.getPlaylistMore(token);
+				fresh = { ...fresh, items: [...fresh.items, ...more.items], continuation: more.continuation };
+			}
+			if (epoch !== auth.epoch || pid !== id) return;
+			if (orderReadbackStatus(expected, fresh.items, !!fresh.continuation, complete) === 'match') {
+				pl = fresh;
+				// Reopen using the very same manual-order query we just verified.
+				rememberSort(pid, false);
+				cacheCurrent();
+				return;
+			}
+		}
+		throw new Error(t('selection.move_not_confirmed'));
+	}
+
 	async function moveGroup(ids: ReadonlySet<string>, boundary: number) {
 		if (!pl || !canReorder || moving || preparingMove || pl.continuation) return;
-		const original = pl.items;
-		const plan = planGroupMove(original, ids, boundary);
+		const plan = planGroupMove(pl.items, ids, boundary);
 		if (!plan) { toast.error(t('selection.move_invalid')); return; }
 		if (!plan.moves.length) return;
 		const pid = id;
 		const epoch = auth.epoch;
 		const local = api.isLocalPlaylist(pid);
 		moving = true;
-		// Do not publish a speculative order while the batch is in flight.
 		try {
 			await api.moveManyInPlaylist(pid, plan.moves.map(({ id, before }) => [id, before]));
-			if (epoch !== auth.epoch) return;
 			invalidateCachedPrefix(`playlist:${pid}`);
-			if (pid === id && epoch === auth.epoch && pl && sort === 'default' && !desc) {
-				if (pl.items === original) {
-					pl = { ...pl, items: plan.items, ...(local && { thumbnail: plan.items[0]?.thumbnail }) };
-					cacheCurrent();
-				} else await load(pid);
-			}
+			await confirmMovedOrder(pid, epoch, plan.items, true);
 			if (local) refreshLocalPlaylists();
 		} catch (e) {
-			// A lost reply may mean the server applied the whole batch. Never pretend
-			// the move was rolled back: read the authoritative order instead.
 			invalidateCachedPrefix(`playlist:${pid}`);
-			if (pid === id && epoch === auth.epoch) {
-				selection.exit();
-				await load(pid);
-			}
+			if (pid === id && epoch === auth.epoch) { selection.exit(); await load(pid); }
 			if (local) refreshLocalPlaylists();
 			toast.error(t('selection.move_partial', { error: String(e) }));
-		} finally {
-			moving = false;
-		}
+		} finally { moving = false; }
 	}
 
 	async function prepareGroupMove() {
@@ -242,44 +256,28 @@
 		void moveGroup(ids, boundary);
 	}
 
-	// Optimistic update: reorders immediately and reverts on error. `pl` is `$state.raw`,
-	// so it must be reassigned rather than mutated in place.
 	async function moveTrack(from: number, to: number) {
 		if (!pl || moving) return;
 		const prev = pl.items;
 		const next = reorder(prev, from, to);
 		if (next === prev) return;
 		const pid = id;
+		const epoch = auth.epoch;
+		const complete = !pl.continuation;
 		const moved = prev[from];
 		const before = successorId(prev, from, to);
 		const local = api.isLocalPlaylist(pid);
-		// A playlist on this device has its first track's art as its thumbnail
-		// (`local_playlist_page`), so that follows the rows.
-		const withItems = (items: SongItem[]) => ({
-			...pl!,
-			items,
-			...(local && { thumbnail: items[0]?.thumbnail })
-		});
-		// moves are serialized (`moving`) and a result that arrives after navigating
-		// to another playlist must not touch the current one.
 		moving = true;
-		pl = withItems(next);
 		try {
 			await api.moveInPlaylist(pid, moved.set_video_id!, before);
 			invalidateCachedPrefix(`playlist:${pid}`);
-			if (pid === id) cacheCurrent();
-			// The sidebar cover of a playlist on this device is its first track's art.
+			await confirmMovedOrder(pid, epoch, next, complete);
 			if (local) refreshLocalPlaylists();
 		} catch (e) {
-			if (pid === id && pl) {
-				// Keep any page that arrived while the move was in the air.
-				pl = withItems([...prev, ...pl.items.slice(next.length)]);
-				cacheCurrent();
-			}
-			toast.error(String(e));
-		} finally {
-			moving = false;
-		}
+			invalidateCachedPrefix(`playlist:${pid}`);
+			if (pid === id && epoch === auth.epoch) await load(pid);
+			toast.error(t('selection.move_partial', { error: String(e) }));
+		} finally { moving = false; }
 	}
 
 	$effect(() => {
@@ -596,7 +594,8 @@
 			try {
 				await api.setPlaylistSort(pid, store);
 			} catch (e) {
-				// The order still applies here; only the carry-over to other clients is lost.
+				// A failed server save must not discard the local sort preference.
+				if (pid === id) rememberSort(pid, false);
 				toast.error(t('toasts.sort_not_saved', { error: String(e) }));
 			}
 			if (pid !== id) return;
@@ -1549,7 +1548,7 @@
 								<div
 									role="listitem"
 									class="relative {canReorder ? 'select-none' : ''} {dragFrom === n || (item.set_video_id && dragIds.has(item.set_video_id)) ? 'opacity-40' : ''}"
-									draggable={rowDraggable(n)}
+									draggable={selection.active && rowDraggable(n)}
 									ondragstart={(e) => onDragStart(e, n)}
 									ondragover={(e) => onDragOver(e, n)}
 									ondrop={onDrop}
@@ -1568,6 +1567,7 @@
 										song={item}
 										{selection}
 										selectionKey={selection.visibleKeys[n]}
+										reorderable={rowDraggable(n)}
 										index={n}
 										columns={cols}
 										active={item.video_id === nowId}

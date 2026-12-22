@@ -88,3 +88,17 @@ export function canDropGroupAt(
 	}
 	return !hasMore;
 }
+
+/** A successful HTTP edit isn't proof that the order was saved. Check actual row identities,
+ *  not video IDs alone (duplicates), and keep paging only while the known prefix still agrees. */
+export function orderReadbackStatus(
+	expected: SongItem[], actual: SongItem[], hasMore: boolean, expectedComplete: boolean
+): 'match' | 'more' | 'different' {
+	for (let i = 0; i < Math.min(expected.length, actual.length); i++) {
+		if (actual[i].video_id !== expected[i].video_id || actual[i].set_video_id !== expected[i].set_video_id)
+			return 'different';
+	}
+	if (actual.length < expected.length) return hasMore ? 'more' : 'different';
+	if (expectedComplete && (actual.length !== expected.length || hasMore)) return 'different';
+	return 'match';
+}

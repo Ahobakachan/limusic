@@ -2,7 +2,7 @@
 // source file tags, or YouTube metadata.
 import { browser } from '$app/environment';
 import type { SongItem, NowPlaying } from './api';
-import { displayTrack, isChannelId, nowTrackSource, type TrackOverride } from './track-metadata';
+import { displayTrack, isChannelId, nowTrackSource, validCredits, type TrackOverride } from './track-metadata';
 
 const KEY = 'limusic-plus:track-metadata:v1';
 function load(): Record<string, TrackOverride> {
@@ -12,7 +12,8 @@ function load(): Record<string, TrackOverride> {
 		if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
 		return Object.fromEntries(Object.entries(data).filter(([, value]) =>
 			value && typeof value.title === 'string' && typeof value.artists === 'string' &&
-			(value.artistId === undefined || (typeof value.artistId === 'string' && isChannelId(value.artistId)))));
+			(value.artistId === undefined || (typeof value.artistId === 'string' && isChannelId(value.artistId))) &&
+			(value.artistCredits === undefined || validCredits(value.artistCredits))));
 	} catch { return {}; }
 }
 let overrides = $state<Record<string, TrackOverride>>(load());

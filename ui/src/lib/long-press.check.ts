@@ -1,4 +1,4 @@
-import { longPressGesture, LONG_PRESS_MS, LONG_PRESS_SLOP } from './long-press.ts';
+import { longPressGesture, longPressSelect, LONG_PRESS_MS, LONG_PRESS_SLOP } from './long-press.ts';
 function ok(value: boolean, message: string) { if (!value) throw new Error(message); }
 let timer: (() => void) | undefined;
 const gesture = longPressGesture((callback, delay) => {
@@ -38,3 +38,29 @@ gesture.cancel();
 expire();
 ok(selected === 2, 'scroll/blur/leave/unmount cancellation clears timer');
 console.log('ok');
+
+// Exercise the actual action's down/release/capture path with deterministic event targets.
+class FakeElement extends EventTarget {
+	closest() { return this; }
+	hasAttribute() { return false; }
+}
+const row = new FakeElement();
+const fakeWindow = new EventTarget();
+Object.assign(globalThis, { Element: FakeElement, window: fakeWindow });
+let held = 0;
+const action = longPressSelect(row as unknown as HTMLElement, () => () => { held++; return true; }, (cb) => { timer = cb; return () => { timer = undefined; }; });
+const event = (type: string, extra: Record<string, unknown> = {}) => Object.assign(new Event(type, {cancelable: true}), {pointerId: 1, clientX: 10, clientY: 10, isPrimary: true, button: 0, pointerType: 'mouse', buttons: 1, ...extra});
+row.dispatchEvent(event('pointerdown'));
+expire();
+fakeWindow.dispatchEvent(event('pointerup', {buttons:0}));
+const release = event('click', {detail:1});
+row.dispatchEvent(release);
+ok(held === 1 && release.defaultPrevented, 'row action activates then consumes release click');
+row.dispatchEvent(event('pointerdown'));
+fakeWindow.dispatchEvent(event('dragstart'));
+expire();
+ok(held === 1, 'native drag cancels action');
+row.dispatchEvent(event('pointerdown', {pointerType:''}));
+expire();
+ok(held === 2, 'empty pointerType still supports primary left click');
+action.destroy();

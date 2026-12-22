@@ -1898,7 +1898,11 @@ fn is_youtube_invite_url(url: &str) -> bool {
 /// common one, and YouTube marks it by offering an "Add anyway" button whose endpoint repeats the
 /// action with a `dedupeOption`. Left unread, the caller thinks the edit landed.
 fn edit_rejection(v: &serde_json::Value) -> Option<Error> {
-    if v.get("status").and_then(serde_json::Value::as_str) != Some("STATUS_FAILED") {
+    let failed = |row: &serde_json::Value| row.get("status").and_then(serde_json::Value::as_str) == Some("STATUS_FAILED");
+    let nested_failed = ["playlistEditResults", "actionResults"].iter().any(|key| {
+        v.get(*key).and_then(serde_json::Value::as_array).is_some_and(|rows| rows.iter().any(failed))
+    });
+    if !(failed(v) || nested_failed || v.get("actionResult").is_some_and(failed) || v.get("error").is_some_and(|e| !e.is_null())) {
         return None;
     }
     Some(match metadata::find_first_str(v, "dedupeOption") {
@@ -2076,6 +2080,10 @@ mod tests {
 
         let failed = json!({ "status": "STATUS_FAILED" });
         assert!(matches!(edit_rejection(&failed), Some(Error::Other(_))));
+        let partial = json!({ "status": "STATUS_SUCCEEDED", "playlistEditResults": [
+            {"status": "STATUS_SUCCEEDED"}, {"status": "STATUS_FAILED"}
+        ] });
+        assert!(matches!(edit_rejection(&partial), Some(Error::Other(_))));
     }
 
     #[test]

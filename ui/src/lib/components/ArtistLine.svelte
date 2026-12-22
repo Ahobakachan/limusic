@@ -29,6 +29,7 @@
 		{#each linked as run}
 			{#if run.id}
 				<button
+					data-hold-track
 					class="cursor-pointer text-left hover:text-foreground hover:underline"
 					onclick={(e) => {
 						e.stopPropagation();
@@ -42,7 +43,7 @@
 			{/if}
 		{/each}
 	{:else if searchArtist && text.trim()}
-		<button class="cursor-pointer text-left hover:text-foreground hover:underline"
+		<button data-hold-track class="cursor-pointer text-left hover:text-foreground hover:underline"
 			onclick={(e) => {
 				e.stopPropagation();
 				goto(`/search?${new URLSearchParams({ q: text, cat: 'artists' })}`);

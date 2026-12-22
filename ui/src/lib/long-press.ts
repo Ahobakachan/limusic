@@ -53,8 +53,8 @@ export function longPressGesture(schedule: Schedule = realSchedule) {
 /** Svelte action. The window listeners only exist while this row is being pressed; no listeners
  * per parked/virtualized row. Use capture for the release click, since the newly inserted
  * checkbox or shifted control can be the release target. */
-export function longPressSelect(node: HTMLElement, arm: () => (() => boolean) | undefined) {
-	const gesture = longPressGesture();
+export function longPressSelect(node: HTMLElement, arm: () => (() => boolean) | undefined, schedule?: Schedule) {
+	const gesture = longPressGesture(schedule);
 	let controller: AbortController | undefined;
 	function stop() {
 		controller?.abort();
@@ -64,11 +64,11 @@ export function longPressSelect(node: HTMLElement, arm: () => (() => boolean) | 
 	function down(event: PointerEvent) {
 		stop();
 		gesture.start(event); // forget a hold that did not generate a click
-		if (!event.isPrimary || event.button !== 0 || event.pointerType !== 'mouse') return;
+		if (!event.isPrimary || event.button !== 0 || (event.pointerType && event.pointerType !== 'mouse')) return;
 		const control = event.target instanceof Element && event.target.closest(
-			'button, a, input, select, textarea, label, [contenteditable], [role="button"], [role="checkbox"], [role="slider"], [role="menuitem"]'
+			'button, a, input, select, textarea, label, [contenteditable], [data-reorder-handle="true"], [role="button"], [role="checkbox"], [role="slider"], [role="menuitem"]'
 		);
-		if (control && control !== node) return;
+		if (control && control !== node && !control.hasAttribute('data-hold-track')) return;
 		const activate = arm();
 		if (!activate) return;
 		const pointerId = event.pointerId;
@@ -83,7 +83,9 @@ export function longPressSelect(node: HTMLElement, arm: () => (() => boolean) | 
 		window.addEventListener('pointerup', (e) => { if (e.pointerId === pointerId) stop(); }, opts);
 		window.addEventListener('pointercancel', (e) => { if (e.pointerId === pointerId) stop(); }, opts);
 		window.addEventListener('dragstart', stop, opts);
-		window.addEventListener('scroll', stop, opts);
+		window.addEventListener('scroll', (e) => {
+			if (e.target === document || e.target === window || (e.target instanceof Element && e.target.contains(node))) stop();
+		}, opts);
 		window.addEventListener('blur', stop, opts);
 		window.addEventListener('contextmenu', stop, opts);
 	}
@@ -92,13 +94,13 @@ export function longPressSelect(node: HTMLElement, arm: () => (() => boolean) | 
 		event.preventDefault();
 		event.stopImmediatePropagation();
 	}
-	node.addEventListener('pointerdown', down);
+	node.addEventListener('pointerdown', down, true);
 	node.addEventListener('pointerleave', stop);
 	node.addEventListener('click', captureClick, true);
 	return {
 		destroy() {
 			stop();
-			node.removeEventListener('pointerdown', down);
+			node.removeEventListener('pointerdown', down, true);
 			node.removeEventListener('pointerleave', stop);
 			node.removeEventListener('click', captureClick, true);
 		}

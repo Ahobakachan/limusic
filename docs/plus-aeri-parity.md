@@ -26,3 +26,9 @@ Source audit: Aeri local README and implementation (GPLv3); Limusic local README
 7. Port validated UX/metadata and repair behavior to Android. SDK API 37 build blocker must be addressed before packaging or promising APK releases.
 
 No remote YouTube mutations occur in the metadata milestone. A change to the original files/tags or an upload is a separate explicit operation.
+
+## Gesture and persistence follow-up
+- Hold the track body (including the artist name) for selection; use its track-number drag handle to reorder a single track. Selected rows can still be dragged as a group. A short artist click keeps navigating normally.
+- Single and group moves read the manual playlist order back from YouTube before caching it as saved. Explicit failures or mismatched readback trigger a reload; manual order is remembered on reopening.
+- The metadata editor supports multiple independent artist credits, each with its own artist search and channel binding. Old single-artist overrides remain compatible; credits are local display metadata.
+- Automated frontend checks cover gesture cancellation, release click suppression, readback and independent artist links. Native Windows WebView and signed-in YouTube playlist persistence still require smoke testing.
