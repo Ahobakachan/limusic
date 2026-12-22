@@ -44,3 +44,18 @@ No remote YouTube mutations occur in the metadata milestone. A change to the ori
 - The append-only path calls only add operations (no playlist sorting or removal). Existing entries retain their relative order; YouTube's own insertion preference determines where newly added rows appear. Existing local lists use their normal append transaction. Background checks still run at a six-hour interval while the desktop is open, including unchanged sources in append-only mode, so manually removed source tracks may return on the next sync. Source account checks and ownership checks guard destination writes. No bulk matching of multiple playlists by name yet; a future batch link review can offer explicit title-based suggestions.
 - Frontend check/build passed; backend unit tests and Windows package are CI-gated. Signed-in end-to-end testing is pending.
 - Android SDK 37.0 install and universal APK packaging succeeded in Android preview run 51041622445; port parity features after desktop smoke testing. The desktop append-only change is not yet ported.
+
+## Batch metadata and local metadata sorting
+- Multiselect's floating action bar opens a batch editor for literal title find/replace,
+  independent artist credits (with optional official channel binding), album and year.
+  Only checked fields change; a preview counts distinct recordings, and commits all
+  text overrides in one local storage write. Existing lyrics, cover artwork, untouched
+  tags, original IDs and playlist occurrences are retained. The Spotify duplicate matcher
+  receives the updated overrides through the existing synchronization path.
+- Playlists with server sorting offer separate local title/artist/album orders. These use
+  displayed metadata across loaded pages and preserve raw rows, without storing a
+  YouTube sort preference. Existing account sort options and manual ordering remain.
+  Lists without server sorting use displayed tags in their regular local sorts.
+- Regression tests cover deduplication by recording identity, metadata preservation,
+  rejecting blank titles, and local sort without server writes. Cross-device metadata
+  sync, metadata backup and native runtime smoke testing remain outstanding.

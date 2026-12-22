@@ -20,7 +20,7 @@ function load(): Record<string, TrackOverride> {
 	} catch { return {}; }
 }
 let overrides = $state<Record<string, TrackOverride>>(load());
-export const metadataEditor = $state<{ song: SongItem | null }>({ song: null });
+export const metadataEditor = $state<{ song: SongItem | null; batch: SongItem[] | null }>({ song: null, batch: null });
 export function trackOverride(id: string): TrackOverride | undefined {
 	return Object.hasOwn(overrides, id) ? overrides[id] : undefined;
 }
@@ -31,9 +31,15 @@ export function displayedNow(now: NowPlaying | null | undefined, row?: SongItem 
 	return now ? displayTrack(nowTrackSource(now, row), trackOverride(now.videoId)) : undefined;
 }
 export function saveOverride(id: string, value?: TrackOverride) {
+	saveOverrides([[id, value]]);
+}
+
+export function saveOverrides(edits: Iterable<[string, TrackOverride | undefined]>) {
 	const next = { ...$state.snapshot(overrides) };
-	if (value) next[id] = value;
-	else delete next[id];
+	for (const [id, value] of edits) {
+		if (value) Object.defineProperty(next, id, {value, enumerable:true, configurable:true, writable:true});
+		else delete next[id];
+	}
 	// Persist before updating the view. A quota or disk error stays visible to the editor.
 	localStorage.setItem(KEY, JSON.stringify(next));
 	overrides = next;

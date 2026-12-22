@@ -7,6 +7,7 @@
 		ArrowUpNarrowWideIcon,
 		ArrowDownWideNarrowIcon,
 		PlayListAddIcon,
+		PencilEdit02Icon,
 		PlayListRemoveIcon,
 		RepeatIcon,
 		Cancel01Icon
@@ -17,6 +18,7 @@
 	import type { SongItem } from '$lib/api';
 	import { lt } from '$lib/lt.svelte';
 	import { t } from '$lib/i18n.svelte';
+	import { metadataEditor } from '$lib/track-metadata.svelte';
 	import type { TrackSelection } from '$lib/selection.svelte';
 
 	// `onRemove` is only given where the list is one the user can edit (a playlist page they own);
@@ -139,6 +141,11 @@
 							<HugeiconsIcon icon={PlayListAddIcon} class="h-4 w-4" />
 						</Button>
 					{/if}
+					<Button variant="ghost" size="icon" disabled={blocked} onkeydown={onKey}
+						title={t('plus_metadata.batch_edit')} aria-label={t('plus_metadata.batch_edit')}
+						onclick={() => { metadataEditor.song = null; metadataEditor.batch = [...selection.songs]; }}>
+						<HugeiconsIcon icon={PencilEdit02Icon} class="h-4 w-4" />
+					</Button>
 					{#if onRemove}
 						{#if confirmRemove}
 							<Button variant="destructive" size="sm" disabled={blocked} onkeydown={onKey}

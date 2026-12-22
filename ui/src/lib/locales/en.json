@@ -60,6 +60,17 @@
 		"find": "Find replacement"
 	},
 	"plus_metadata": {
+		"batch_edit": "Batch edit metadata",
+		"batch_hint": "Only checked fields change. Edits are local; covers, lyrics and source files stay intact. Multiple occurrences of one recording are edited together.",
+		"batch_title": "Find and replace in titles",
+		"batch_find": "Find (case-sensitive)",
+		"batch_replace": "Replace with",
+		"batch_clear": "Empty value clears this field",
+		"batch_count": "Recordings to change: {count}",
+		"batch_no_changes": "No changes.",
+		"batch_apply": "Apply ({count})",
+		"batch_saved": "Updated metadata: {count}",
+		"batch_account": "Account changed. Reopen the editor.",
 		"album": "Album",
 		"year": "Year",
 		"lyrics": "Custom lyrics",
@@ -2120,6 +2131,9 @@
 		"follow_current": "Show current track"
 	},
 	"sort": {
+		"local_title": "Title (local metadata)",
+		"local_artist": "Artist (local metadata)",
+		"local_album": "Album (local metadata)",
 		"account_order": "Reload YouTube Music order",
 		"label": "Sort",
 		"default": "Default",

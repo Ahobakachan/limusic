@@ -1,0 +1,23 @@
+import type { SongItem } from './api.ts';
+import { batchMetadataChanges, uniqueMetadataSongs } from './batch-metadata.ts';
+import type { TrackOverride } from './track-metadata.ts';
+const check = (v: unknown, message: string) => { if (!v) throw new Error(message); };
+const song = (id: string, title: string) => ({ video_id:id, title, artists:'Original artist', album:'Original album', set_video_id:'occurrence-'+id }) as SongItem;
+const rows = [song('a','Recording (Official Audio)'), song('b','Other song'), {...song('a','Recording'),set_video_id:'second-occurrence'}];
+const old: TrackOverride = {title:'My recording',artists:'Artist A & Artist B',artistCredits:[{text:'Artist A',id:'UC'+'a'.repeat(22)},{text:'Artist B'}],album:'My album',year:'2001',lyrics:'private lyrics'};
+const get = (id: string) => id==='a' ? old : undefined;
+check(uniqueMetadataSongs(rows).length===2,'Occurrences collapse by recording identity');
+const album = batchMetadataChanges(rows,get,{album:'New album'});
+check(album.length===2,'Batch edits distinct recordings');
+check(album[0].value.title===old.title && album[0].value.artists===old.artists && album[0].value.lyrics===old.lyrics && album[0].value.year===old.year,'Unselected fields survive');
+check(album[0].value.artistCredits?.[0].id===old.artistCredits?.[0].id,'Artist link survives other edits');
+check(old.album==='My album' && rows[0].album==='Original album','Inputs are immutable');
+const title = batchMetadataChanges(rows,get,{title:{find:'My',replace:'New'}});
+check(title.length===1 && title[0].value.title==='New recording','Only matched displayed title changes');
+const artist = batchMetadataChanges(rows,get,{artists:[{text:'New artist'}]});
+check(artist[0].value.artists==='New artist' && !artist[0].value.artistId && !artist[0].value.artistCredits?.[0].id,'Old links never leak to new artist');
+check(batchMetadataChanges(rows,get,{album:'My album'}).length===1,'Unchanged fields do not make an edit');
+let bad=false;
+try { batchMetadataChanges(rows,get,{title:{find:'My recording',replace:''}}); } catch { bad=true; }
+check(bad,'Reject empty titles before persisting');
+console.log('ok');

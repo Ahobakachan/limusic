@@ -69,6 +69,8 @@
 
 	import {
 		SORTS,
+		METADATA_SORTS,
+		isMetadataSort,
 		fetchSort,
 		persistedSort,
 		sortSongs,
@@ -615,7 +617,7 @@
 
 	// YouTube offers a sort menu for this list, so it does the ordering — all of it except "Most
 	// played", which is our own listening history and means nothing to YouTube.
-	const serverSorted = $derived(!!pl?.sortMenu && sort !== 'plays');
+	const serverSorted = $derived(!!pl?.sortMenu && sort !== 'plays' && !isMetadataSort(sort));
 	// …and on a playlist we own the choice is a write, so every other client follows it.
 	const storable = $derived(pl?.sortMenu?.editable ?? false);
 	// Liked Music has no editable menu, but YouTube remembers whichever order it was last asked
@@ -628,7 +630,7 @@
 		// no params for is a reversed *manual* order, so that one reverse stays here.
 		if (serverSorted) return sort === 'default' && desc ? items.slice().reverse() : items;
 		// Liked Music is the one playlist YouTube hands back newest-addition-first.
-		return sortSongs(items, sort, isLiked, desc, myPlays.counts);
+		return sortSongs(items, sort, isLiked, desc, myPlays.counts, displayedSong);
 	});
 
 	// The rows actually on screen: the sorted list, narrowed by the header's filter box. Identical
@@ -869,6 +871,7 @@
 			if (!saved) sort = fresh.sortMenu?.selected ?? 'default';
 			bgImage = pickCover(fresh.items);
 			putCached(key, fresh);
+			if (isMetadataSort(sort) && fresh.continuation) void loadAll();
 		} catch (e) {
 			if (pid !== id) return;
 			if (!hit) error = String(e);
@@ -1826,7 +1829,7 @@
 			onValueChange={(v) => chooseSort(v as SortKey)}
 			class="gap-0"
 		>
-			{#each SORTS as key (key)}
+			{#each (pl?.sortMenu || isMetadataSort(sort) ? [...SORTS, ...METADATA_SORTS] : SORTS) as key (key)}
 				<label
 					class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
 				>

@@ -7,7 +7,12 @@
 // play counts, and reverse a playlist's stored order — plus lists it offers no menu for at all.
 import type { ServerSort, SongItem } from './api';
 
-export type SortKey = ServerSort | 'plays';
+export type MetadataSort = 'local_title' | 'local_artist' | 'local_album';
+export type SortKey = ServerSort | 'plays' | MetadataSort;
+export const METADATA_SORTS: MetadataSort[] = ['local_title', 'local_artist', 'local_album'];
+export const isMetadataSort = (sort: SortKey): sort is MetadataSort =>
+	sort === 'local_title' || sort === 'local_artist' || sort === 'local_album';
+type SortMetadata = Pick<SongItem, 'title' | 'artists' | 'album'>;
 
 /** `top` is YouTube's "Top voted": a list can already be in it, so the key has to round-trip, but
  *  it is deliberately not offered here — there is no way to compute it for a list we sort locally. */
@@ -23,7 +28,7 @@ export const SORTS: SortKey[] = ['default', 'newest', 'oldest', 'title', 'artist
  * unrelated order. Only "Most played" maps to nothing.
  */
 export function persistedSort(sort: SortKey, desc: boolean): ServerSort | null {
-	if (sort === 'plays') return null;
+	if (sort === 'plays' || isMetadataSort(sort)) return null;
 	if (sort === 'newest' || sort === 'oldest')
 		return (sort === 'newest') !== desc ? 'newest' : 'oldest';
 	return sort;
@@ -35,13 +40,14 @@ export function persistedSort(sort: SortKey, desc: boolean): ServerSort | null {
  * date sort, so those count; every other reverse, and "Most played", do not.
  */
 export const storedExactly = (sort: SortKey, desc: boolean): boolean =>
-	sort !== 'plays' && (!desc || sort === 'newest' || sort === 'oldest');
+	sort !== 'plays' && !isMetadataSort(sort) && (!desc || sort === 'newest' || sort === 'oldest');
 
 /**
  * What to ask YouTube for when the page wants `sort`. "Most played" has no server equivalent, so
  * it ranks the playlist's own order rather than whatever order the account happens to be on.
  */
-export const fetchSort = (sort: SortKey): ServerSort => (sort === 'plays' ? 'default' : sort);
+export const fetchSort = (sort: SortKey): ServerSort | undefined =>
+	isMetadataSort(sort) ? undefined : sort === 'plays' ? 'default' : sort;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -65,7 +71,8 @@ export function sortSongs(
 	sort: SortKey,
 	baseNewestFirst: boolean,
 	desc = false,
-	plays: Record<string, number> = {}
+	plays: Record<string, number> = {},
+	metadata: (song: SongItem) => SortMetadata = song => song
 ): SongItem[] {
 	if (items.length < 2) return items;
 	// "Top voted" is YouTube's ranking and there is nothing local to recompute it from, so off the
@@ -79,22 +86,16 @@ export function sortSongs(
 		return items
 			.slice()
 			.sort((a, b) => dir * ((plays[b.video_id] ?? 0) - (plays[a.video_id] ?? 0)));
-	// Album is a grouping, so inside one album the playlist's own order stands (Array#sort is
-	// stable): an album added in one go keeps its track order, which alphabetising would destroy.
-	// Descending reverses the albums, not the tracks within one.
-	if (sort === 'album')
-		return items
-			.slice()
-			.sort(
-				(a, b) =>
-					Number(!a.album) - Number(!b.album) ||
-					dir * collator.compare(a.album ?? '', b.album ?? '')
-			);
-	// Title orders an artist's block; on a title sort the tiebreak is a no-op.
-	const key = (t: SongItem) => (sort === 'title' ? t.title : t.artists);
-	return items
-		.slice()
-		.sort(
-			(a, b) => dir * (collator.compare(key(a), key(b)) || collator.compare(a.title, b.title))
-		);
+	// Compute display fields once per occurrence; sort only references to raw rows. Playback,
+	// duplicate occurrence IDs and writes still use the real YouTube metadata.
+	const order = isMetadataSort(sort) ? sort.slice(6) : sort;
+	const decorated = items.map(song => ({song, meta: metadata(song)}));
+	if (order === 'album')
+		return decorated.sort((a,b) =>
+			Number(!a.meta.album) - Number(!b.meta.album) ||
+			dir * collator.compare(a.meta.album ?? '', b.meta.album ?? '')
+		).map(r => r.song);
+	const key = (t: SortMetadata) => order === 'title' ? t.title : t.artists;
+	return decorated.sort((a,b) => dir * (collator.compare(key(a.meta), key(b.meta)) ||
+			collator.compare(a.meta.title,b.meta.title))).map(r => r.song);
 }

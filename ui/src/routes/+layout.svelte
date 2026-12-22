@@ -40,6 +40,7 @@
 	import AddToPlaylist from '$lib/components/AddToPlaylist.svelte';
 	import NewPlaylistDialog from '$lib/components/NewPlaylistDialog.svelte';
 	import TrackMetadataDialog from '$lib/components/TrackMetadataDialog.svelte';
+	import BatchMetadataDialog from '$lib/components/BatchMetadataDialog.svelte';
 	import { metadataEditor } from '$lib/track-metadata.svelte';
 	import SettingsDialog from '$lib/components/SettingsDialog.svelte';
 	import TempoPitchDialog from '$lib/components/TempoPitchDialog.svelte';
@@ -420,7 +421,9 @@
 	<KeyboardShortcuts />
 	<AddToPlaylist />
 	<NewPlaylistDialog />
-	{#if metadataEditor.song}
+	{#if metadataEditor.batch}
+		<BatchMetadataDialog songs={metadataEditor.batch} />
+	{:else if metadataEditor.song}
 		{#key metadataEditor.song.video_id}<TrackMetadataDialog song={metadataEditor.song} />{/key}
 	{/if}
 	<ShareDialog />

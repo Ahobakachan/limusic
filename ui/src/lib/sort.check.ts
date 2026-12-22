@@ -128,3 +128,12 @@ for (const key of ['default', 'newest', 'oldest', 'title', 'artist', 'album', 't
 }
 
 console.log('ok');
+
+// Local metadata sorting keeps occurrence objects intact and never requests/stores a server order.
+const effective = (s: SongItem) => ({...s,title:s.video_id==='a'?'0 custom':s.title,artists:s.video_id==='d'?'0 artist':s.artists,album:s.video_id==='c'?'0 album':s.album});
+ok(ids(sortSongs(items,'local_title',false,false,{},effective))==='adcb','custom title sorts first');
+ok(sortSongs(items,'local_artist',false,false,{},effective)[0]===items[3],'custom artist sorts original row reference');
+ok(sortSongs(items,'local_album',false,false,{},effective)[0]===items[2],'custom album sorts first');
+for (const key of ['local_title','local_artist','local_album'] as const) {
+	ok(persistedSort(key,false)===null && !storedExactly(key,false) && fetchSort(key)===undefined,'metadata sort never writes or requests a server order');
+}
