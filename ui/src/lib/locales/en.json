@@ -1,4 +1,8 @@
 {
+	"plus_repair": {
+		"unavailable": "Unavailable",
+		"find": "Find replacement"
+	},
 	"plus_metadata": {
 		"use_original": "Use original",
 		"cover": "Cover artwork",

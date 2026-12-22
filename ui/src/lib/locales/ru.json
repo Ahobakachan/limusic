@@ -1,4 +1,8 @@
 {
+	"plus_repair": {
+		"unavailable": "Недоступно",
+		"find": "Найти замену"
+	},
 	"plus_metadata": {
 		"use_original": "Использовать исходные",
 		"cover": "Обложка трека",

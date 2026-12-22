@@ -17,6 +17,8 @@ export interface ArtistRun {
 
 export interface SongItem {
 	video_id: string;
+	/** Explicitly unavailable in YouTube’s row; absent means unknown. */
+	unavailable?: boolean;
 	title: string;
 	artists: string;
 	/** Primary artist's channel browseId (`UC…`), when linked — makes the artist name navigable. */

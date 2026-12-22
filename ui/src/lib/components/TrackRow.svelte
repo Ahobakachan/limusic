@@ -32,6 +32,7 @@
 	import type { TrackSelection } from '$lib/selection.svelte';
 	import { Checkbox } from './ui/checkbox';
 	import { longPressSelect } from '$lib/long-press';
+	import { replacementSearchUrl } from '$lib/playlist-repair';
 
 	let {
 		song,
@@ -175,6 +176,7 @@
 			select(e.shiftKey);
 			return;
 		}
+		if (song.unavailable) { void goto(replacementSearchUrl(display)); return; }
 		if (togglesPause) return togglePause();
 		onplay();
 	}
@@ -221,7 +223,8 @@
 		}
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			if (togglesPause) togglePause();
+			if (song.unavailable) void goto(replacementSearchUrl(display));
+			else if (togglesPause) togglePause();
 			else onplay();
 		}
 	}
@@ -280,7 +283,7 @@
 	aria-describedby={[selectable && selectionDescriptionId, suggestedMark && suggestedId]
 		.filter(Boolean)
 		.join(' ') || undefined}
-	aria-label={selectable ? t(guestAdd ? 'selection.track_guest' : 'selection.track', { title: song.title }) : togglesPause ? `${playback.paused ? 'Play' : 'Pause'} ${song.title}` : guestAdd ? `Add ${song.title} to the session queue` : `Play ${song.title}`}
+	aria-label={selectable ? t(guestAdd ? 'selection.track_guest' : 'selection.track', { title: song.title }) : song.unavailable ? `${t('plus_repair.find')} — ${song.title}` : togglesPause ? `${playback.paused ? 'Play' : 'Pause'} ${song.title}` : guestAdd ? `Add ${song.title} to the session queue` : `Play ${song.title}`}
 	class="group flex w-full cursor-pointer items-center gap-3 rounded-lg p-2 hover:bg-accent/10 {selected
 		? 'bg-primary/15'
 		: active
@@ -322,10 +325,10 @@
 						: 'text-muted-foreground'}"
 				>
 					<!-- Kept in flow on the playing row too, invisible: it is what sizes the column. -->
-					<span class={active ? 'invisible' : selectable ? '' : 'group-hover:invisible'}>
+					<span class={song.unavailable ? '' : active ? 'invisible' : selectable ? '' : 'group-hover:invisible'}>
 						{index + 1}
 					</span>
-					{#if active}
+					{#if active && !song.unavailable}
 						<!-- The playing row's mark in place of its number. Still, on purpose: anything that
 						     loops keeps the compositor from ever idling while a track plays. -->
 						<HugeiconsIcon
@@ -333,7 +336,9 @@
 							class="absolute inset-0 m-auto h-3.5 w-3.5 {selectable ? '' : 'group-hover:invisible'}"
 						/>
 					{/if}
-					{#if togglesPause}
+					{#if song.unavailable}
+						<!-- Keep the original position visible; no fake play icon. -->
+					{:else if togglesPause}
 						<!-- Same slot, but a pause mark: this row pauses the track instead of restarting it. -->
 						<HugeiconsIcon
 							icon={PauseIcon}
@@ -365,9 +370,12 @@
 		</div>
 		<div class="min-w-0 flex-1">
 			<div class="flex min-w-0 items-center gap-2">
-				<span title={song.title} class="min-w-0 truncate text-sm font-medium {active ? 'text-primary' : ''}">
+				<span title={song.title} class="min-w-0 truncate text-sm font-medium {song.unavailable ? 'text-muted-foreground' : active ? 'text-primary' : ''}">
 					{display.title}
 				</span>
+				{#if song.unavailable}
+					<span class="shrink-0 rounded px-1 text-[10px] text-destructive" title={t('plus_repair.unavailable')}>! {t('plus_repair.unavailable')}</span>
+				{/if}
 				{#if song.queued_by}
 					<span
 						class="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
@@ -544,13 +552,13 @@
 		{/if}
 		<TrackMenu
 			{song}
-			onAdd={rowAdd}
+			onAdd={song.unavailable ? undefined : rowAdd}
 			{onRemove}
 			{removeLabel}
 			{playlistId}
 			{queueIndex}
 			{inLibraryList}
-			triggerClass="cursor-pointer rounded-md p-1.5 text-muted-foreground hover:bg-accent/20 hover:text-foreground {compact
+			triggerClass="cursor-pointer rounded-md p-1.5 text-muted-foreground hover:bg-accent/20 hover:text-foreground {compact || song.unavailable
 				? ''
 				: 'invisible group-focus-within:visible group-hover:visible'}"
 		/>

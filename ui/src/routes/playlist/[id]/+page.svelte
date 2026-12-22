@@ -644,7 +644,8 @@
 		a.subtitle === b.subtitle &&
 		(!!b.continuation || a.items.length === b.items.length) &&
 		b.items.every((t, i) =>
-			a.items[i]?.video_id === t.video_id && a.items[i]?.set_video_id === t.set_video_id
+			a.items[i]?.video_id === t.video_id && a.items[i]?.set_video_id === t.set_video_id &&
+			!!a.items[i]?.unavailable === !!t.unavailable
 		);
 
 	async function load(pid: string) {

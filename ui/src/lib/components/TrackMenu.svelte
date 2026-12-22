@@ -25,7 +25,8 @@
 		DashboardSquare02Icon,
 		Share08Icon,
 		PreferenceVerticalIcon,
-		PencilEdit02Icon
+		PencilEdit02Icon,
+		Search01Icon
 	} from '@hugeicons/core-free-icons';
 	import * as api from '$lib/api';
 	import type { SongItem } from '$lib/api';
@@ -61,6 +62,7 @@
 	import { t } from '$lib/i18n.svelte';
 	import { displayedSong, metadataEditor } from '$lib/track-metadata.svelte';
 	import { invalidateCachedPrefix } from '$lib/pagecache';
+	import { replacementSearchUrl } from '$lib/playlist-repair';
 
 	let {
 		song,
@@ -257,7 +259,13 @@
 		{@attach toBody}
 		{@attach fitMenu(anchor)}
 	>
-		{#if !linksOnly}
+		{#if !isLocal}
+			<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+				onclick={(e) => run(e, () => { void goto(replacementSearchUrl(display)); })}>
+				<HugeiconsIcon icon={Search01Icon} class="h-4 w-4" /> {t('plus_repair.find')}
+			</button>
+		{/if}
+		{#if !linksOnly && !song.unavailable}
 			<button
 				class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
 				onclick={(e) => run(e, playNext)}
@@ -273,7 +281,7 @@
 		{/if}
 		<!-- Radio is the one action worth having in the player bar too (`linksOnly`): it's how you
 		     say "keep going with more like this" about the song that's playing. -->
-		{#if !isLocal}
+		{#if !isLocal && !song.unavailable}
 			<button
 				class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
 				onclick={(e) => run(e, () => startRadio('song', song.video_id, song.title))}

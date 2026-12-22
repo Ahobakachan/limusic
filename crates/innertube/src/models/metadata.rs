@@ -14,6 +14,9 @@ use serde_json::Value;
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct SongItem {
     pub video_id: String,
+    /// Explicit unavailability in the source renderer. Missing flags are unknown, not unavailable.
+    #[serde(default)]
+    pub unavailable: bool,
     pub title: String,
     pub artists: String,
     /// The primary artist's channel browseId (`UC…`), when the row links one — lets the UI make
@@ -599,6 +602,14 @@ fn split_datasync_id(raw: &str) -> String {
 
 // --- node parsers -------------------------------------------------------------------------
 
+/// Respect the renderer’s explicit greying/disabled state, not inferred missing endpoints.
+fn row_unavailable(node: &Value) -> bool {
+    node.get("musicItemRendererDisplayPolicy").and_then(Value::as_str)
+        == Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT")
+        || node.get("isPlayable").and_then(Value::as_bool) == Some(false)
+        || node.get("unplayable").and_then(Value::as_bool) == Some(true)
+}
+
 pub(crate) fn parse_list_item(node: &Value) -> Option<SongItem> {
     let video_id = list_item_video_id(node)?;
     let flex = node.get("flexColumns").and_then(Value::as_array);
@@ -645,6 +656,7 @@ pub(crate) fn parse_list_item(node: &Value) -> Option<SongItem> {
     let (added_by, added_by_avatars) = contributors(node);
     Some(SongItem {
         video_id,
+        unavailable: row_unavailable(node),
         title,
         artists,
         artist_id,
@@ -700,6 +712,7 @@ pub(crate) fn parse_episode_item(node: &Value) -> Option<SongItem> {
         .and_then(|d| episode_duration(&d));
     Some(SongItem {
         video_id,
+        unavailable: row_unavailable(node),
         title,
         artists: runs_text(node.get("secondTitle")).unwrap_or_default(),
         duration,
@@ -1040,6 +1053,7 @@ fn parse_panel_video(node: &Value) -> Option<SongItem> {
     let duration = node.get("lengthText").and_then(runs_text_opt);
     Some(SongItem {
         video_id,
+        unavailable: row_unavailable(node),
         title,
         artists,
         artist_id,
@@ -1366,6 +1380,28 @@ mod tests {
             assert_eq!(episode_duration(text).as_deref(), Some(want), "{text}");
         }
         assert_eq!(episode_duration(" • "), None);
+    }
+
+    #[test]
+    fn greyed_playlist_song_keeps_identity_and_availability() {
+        let mut row = json!({
+            "playlistItemData": {"videoId": "example", "playlistSetVideoId": "occurrence-1"},
+            "menu": {"action": "ACTION_REMOVE_VIDEO"},
+            "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Love Beyond the Lust"}]}}}]
+        });
+        let normal = parse_list_item(&row).unwrap();
+        assert!(!normal.unavailable);
+        row["musicItemRendererDisplayPolicy"] = json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
+        let grey = parse_list_item(&row).unwrap();
+        assert!(grey.unavailable);
+        assert_eq!(grey.video_id, normal.video_id);
+        assert_eq!(grey.title, normal.title);
+        assert_eq!(grey.set_video_id.as_deref(), Some("occurrence-1"));
+        assert!(serde_json::to_value(grey).unwrap()["unavailable"].as_bool().unwrap());
+        row["musicItemRendererDisplayPolicy"] = json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_UNKNOWN");
+        assert!(!parse_list_item(&row).unwrap().unavailable);
+        row["isPlayable"] = json!(false);
+        assert!(parse_list_item(&row).unwrap().unavailable);
     }
 
     // The whole "hide music videos" feature is this predicate, and the way it fails is silent: a

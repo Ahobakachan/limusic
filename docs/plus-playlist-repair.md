@@ -30,3 +30,9 @@ Use one import pipeline both for replacing an unavailable playlist entry and add
 6. For imports from Spotify, expose unresolved items as the same repair queue so a user can resolve gaps with a catalog match or an authorized audio file rather than restarting the entire import.
 
 Private uploads can be mixed with catalog songs in playlists but are only playable by the uploading account; they don't feed YouTube Music's recommendation system. See https://support.google.com/youtubemusic/answer/9716522 for official restrictions. The official web upload is a usable manual fallback, not proof that an unofficial native upload flow has been implemented.
+
+## Explicit unavailable rows and replacement search — first implementation
+
+- Carry the renderer’s GREY_OUT / explicit unplayable flag through SongItem (default false for old rows). When a row still has its video ID, keep its original title and playlist position; show it as unavailable instead of treating it as a working play target. Revalidation also compares the flag, so a first-page status change invalidates a stale list.
+- Clicking a marked row or choosing Find replacement from the track menu opens the normal YT Music search prefilled with artist and title. The menu is also available on ordinary non-local tracks whose availability the source does not mark. Nothing is deleted or replaced by this search.
+- Pending: no-ID placeholders, full-list availability refresh, explicit playability check for unmarked rows, verified in-place replacement, rollback and external upload. Live reproduction with the affected user's YouTube account is still needed.
