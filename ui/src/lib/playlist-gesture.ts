@@ -48,6 +48,11 @@ export function playlistGesture(node: HTMLElement, arm: (index: number) => RowPr
 			last = now;
 			if (x >= box.left && x <= box.right && y >= box.top - 28 && y <= box.bottom + 28)
 				node.scrollTop += edgeVelocity(y, box.top, box.bottom, true) * dt;
+			const rail = document.elementFromPoint(x,y)?.closest<HTMLElement>('[data-playlist-copy-scroll]');
+			if (rail) {
+				const r = rail.getBoundingClientRect();
+				rail.scrollTop += edgeVelocity(y,r.top,r.bottom,true) * dt;
+			}
 			press.aim(x, y);
 			frame = requestAnimationFrame(step);
 		}

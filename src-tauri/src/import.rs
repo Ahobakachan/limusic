@@ -711,6 +711,7 @@ struct Job {
     message: Option<String>,
     results: Vec<ListResult>,
     recent: VecDeque<Recent>,
+    gap_confirmed: HashSet<String>,
     last_emit: Option<Instant>,
 }
 
@@ -794,6 +795,7 @@ impl Job {
             message: None,
             results: Vec::new(),
             recent: VecDeque::new(),
+            gap_confirmed: HashSet::new(),
             last_emit: None,
         }
     }
@@ -856,11 +858,12 @@ struct Importer {
     read: u64,
     job: Option<Job>,
     gen: u64,
+    gap_busy: bool,
 }
 
 // ponytail: one import per process, in a static rather than an AppState field. There is one
 // window and one dialog; a second concurrent import is refused (`busy`), not queued.
-static IMPORT: Mutex<Importer> = Mutex::new(Importer { pending: None, read: 0, job: None, gen: 0 });
+static IMPORT: Mutex<Importer> = Mutex::new(Importer { pending: None, read: 0, job: None, gen: 0, gap_busy: false });
 
 /// Run `f` on the job if it is still generation `gen` and still running (not cancelled, not
 /// replaced by a newer import).
@@ -978,7 +981,7 @@ pub fn start(state: &Arc<AppState>, picked: Vec<usize>) -> Result<Snapshot, Stri
         return Err(Halt::Cooldown(until).code());
     }
     let mut g = IMPORT.lock().unwrap();
-    if g.job.as_ref().is_some_and(Job::running) {
+    if g.gap_busy || g.job.as_ref().is_some_and(Job::running) {
         return Err("busy".into());
     }
     let lib = g.pending.as_ref().ok_or("nothing_read")?;
@@ -1008,6 +1011,8 @@ pub fn start(state: &Arc<AppState>, picked: Vec<usize>) -> Result<Snapshot, Stri
 
 async fn run_matching(state: Arc<AppState>, gen: u64) {
     let target = with_job(gen, |j| j.update_of.clone()).flatten();
+    let manual = target.as_ref().and_then(|pid| source(&state, pid).filter(|s| s.add_only)
+        .and_then(|s| read_gaps(&state, pid, &s))).map(|r| r.manual).unwrap_or_default();
     let existing = if let Some(pid) = target.filter(|p| source(&state, p).is_some_and(|s| s.add_only)) {
         match current_rows(&state, gen, &pid).await {
             Ok((_, songs)) => songs,
@@ -1030,6 +1035,14 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
     // Everything already known first, so a re-import fills in at once.
     let mut network = Vec::new();
     for (i, key, track) in todo {
+        // Explicit per-playlist decisions take priority when that exact recording is still there.
+        if let Some(raw) = manual.get(&key).and_then(|video| existing.iter().find(|r| &r.video_id == video && !r.unavailable)) {
+            with_job(gen, |j| {
+                j.gap_confirmed.insert(key.clone());
+                j.resolve(i, (Tier::Matched, Some(raw.clone()), Vec::new()));
+            });
+            continue;
+        }
         if let Some(row) = existing_recording(&track, &by_title) {
             let raw = existing.iter().find(|r| r.video_id == row.video_id).unwrap_or(row);
             with_job(gen, |j| j.resolve(i, (Tier::Matched, Some(raw.clone()), Vec::new())));
@@ -1503,6 +1516,7 @@ fn source(state: &AppState, playlist_id: &str) -> Option<Source> {
 /// The playlist was deleted: nothing left to update.
 pub fn forget_source(state: &AppState, playlist_id: &str) {
     state.db.delete_setting(&source_key(playlist_id));
+    state.db.delete_setting(&gap_key(playlist_id));
 }
 
 #[derive(Serialize)]
@@ -1531,7 +1545,8 @@ fn ensure_source_account(state: &AppState, playlist_id: &str, src: &Source) -> R
 }
 
 fn ensure_import_idle() -> Result<(), String> {
-    if IMPORT.lock().unwrap().job.as_ref().is_some_and(Job::running) {
+    let g = IMPORT.lock().unwrap();
+    if g.gap_busy || g.job.as_ref().is_some_and(Job::running) {
         Err("busy".into())
     } else { Ok(()) }
 }
@@ -1572,7 +1587,7 @@ pub async fn append_preview(
     let list = {
         let g = IMPORT.lock().unwrap();
         if g.read != read_id { return Err("source_changed".into()); }
-        if g.job.as_ref().is_some_and(|j| j.running() || j.phase == Phase::Review) { return Err("busy".into()); }
+        if g.gap_busy || g.job.as_ref().is_some_and(|j| j.running() || j.phase == Phase::Review) { return Err("busy".into()); }
         g.pending.as_ref().and_then(|lib| lib.lists.get(list_index)).cloned().ok_or("nothing_read")?
     };
     if list.kind != ListKind::Playlist || list.truncated { return Err("spotify_changed".into()); }
@@ -1592,7 +1607,7 @@ pub async fn append_preview(
     };
     let mut g = IMPORT.lock().unwrap();
     if g.read != read_id { return Err("source_changed".into()); }
-    if g.job.as_ref().is_some_and(|j| j.running() || j.phase == Phase::Review) { return Err("busy".into()); }
+    if g.gap_busy || g.job.as_ref().is_some_and(|j| j.running() || j.phase == Phase::Review) { return Err("busy".into()); }
     let mut src = Source { url: spotify::share_url(kind, &id), keys: Vec::new(), auto: false, add_only: true, account, checked: 0 };
     ensure_source_account(state, &playlist_id, &src)?;
     // Preserve automatic updates only for the same existing source in append-only mode.
@@ -1657,6 +1672,7 @@ fn begin_update(
     auto: bool,
 ) -> Result<(u64, Snapshot), String> {
     let mut g = IMPORT.lock().unwrap();
+    if g.gap_busy { return Err("busy".into()); }
     let free = match g.job.as_ref() {
         None => true,
         Some(j) if auto => j.update_of.is_some() && !j.running(),
@@ -1985,7 +2001,7 @@ fn append_candidates(j: &Job, keys: &[String], current: &[SongItem], edits: &Mat
     for key in keys {
         let Some(row) = j.index.get(key).map(|i| &j.rows[*i]) else { unresolved += 1; continue; };
         if row.pick.as_ref().is_some_and(|p| playable.contains(p.video_id.as_str()) &&
-            (!edits.contains_key(&p.video_id) || same_recording(&row.track, &comparison_song(p, edits)))) ||
+            (j.gap_confirmed.contains(key) || !edits.contains_key(&p.video_id) || same_recording(&row.track, &comparison_song(p, edits)))) ||
             existing_recording(&row.track, &by_title).is_some() ||
             effective_candidates.iter().any(|r| same_recording(&row.track, r)) {
             already += 1;
@@ -2002,6 +2018,132 @@ fn append_candidates(j: &Job, keys: &[String], current: &[SongItem], edits: &Mat
     (candidates, unresolved, already)
 }
 
+/// A completed append run keeps only unresolved rows, not a second copy of the entire playlist.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GapRow {
+    key: String,
+    title: String,
+    artists: String,
+    album: Option<String>,
+    duration_ms: Option<u64>,
+    pick: Option<SongItem>,
+    candidates: Vec<SongItem>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct GapReport {
+    url: String,
+    account: Option<String>,
+    rows: Vec<GapRow>,
+    #[serde(default)]
+    manual: HashMap<String, String>,
+}
+
+fn gap_key(playlist_id: &str) -> String {
+    format!("plus_spotify_gaps:{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
+}
+
+fn read_gaps(state: &AppState, playlist_id: &str, src: &Source) -> Option<GapReport> {
+    let report: GapReport = serde_json::from_str(&state.db.get_setting(&gap_key(playlist_id))?).ok()?;
+    (report.url == src.url && report.account == src.account).then_some(report)
+}
+
+fn save_gaps(state: &AppState, playlist_id: &str, report: &GapReport) -> Result<(), String> {
+    let json = serde_json::to_string(report).map_err(|e| e.to_string())?;
+    state.db.try_set_setting(&gap_key(playlist_id), &json).map_err(|e| e.to_string())
+}
+
+pub fn gaps(state: &AppState, playlist_id: &str) -> Result<Option<Vec<GapRow>>, String> {
+    let src = source(state, playlist_id).ok_or("gone")?;
+    ensure_source_account(state, playlist_id, &src)?;
+    Ok(read_gaps(state, playlist_id, &src).map(|r| r.rows))
+}
+
+fn collect_gaps(j: &Job, keys: &[String], current: &[SongItem], accepted: &[SongItem], edits: &MatchOverrides) -> Vec<GapRow> {
+    let combined: Vec<SongItem> = current.iter().chain(accepted).cloned().collect();
+    let playable: HashSet<&str> = combined.iter().filter(|s| !s.unavailable).map(|s| s.video_id.as_str()).collect();
+    let comparison = comparison_rows(&combined, edits);
+    let index = duration_index(&comparison);
+    keys.iter().filter_map(|key| {
+        let row = j.index.get(key).map(|i| &j.rows[*i])?;
+        if existing_recording(&row.track, &index).is_some() ||
+            row.pick.as_ref().is_some_and(|p| playable.contains(p.video_id.as_str()) &&
+                (j.gap_confirmed.contains(key) || !edits.contains_key(&p.video_id) || same_recording(&row.track, &comparison_song(p, edits)))) {
+            return None;
+        }
+        Some(GapRow { key: key.clone(), title: row.track.title.clone(),
+            artists: row.track.artists.join(", "), album: row.track.album.clone(),
+            duration_ms: row.track.duration_ms, pick: row.pick.clone(), candidates: row.candidates.clone() })
+    }).collect()
+}
+
+/// Reserve the existing import slot for a manual write, without showing a fake import job.
+struct GapGuard;
+impl GapGuard {
+    fn acquire() -> Result<Self, String> {
+        let mut g = IMPORT.lock().unwrap();
+        if g.gap_busy || g.job.as_ref().is_some_and(|j| j.running() || j.phase == Phase::Review) {
+            return Err("busy".into());
+        }
+        g.gap_busy = true;
+        Ok(Self)
+    }
+}
+impl Drop for GapGuard {
+    fn drop(&mut self) { IMPORT.lock().unwrap().gap_busy = false; }
+}
+
+/// Confirm a specific gap with an explicit user choice. Recheck account, link and ownership
+/// immediately before the add; a duplicate response is also a confirmed existing video.
+pub async fn resolve_gap(state: &Arc<AppState>, playlist_id: String, key: String, candidate: SongItem) -> Result<(), String> {
+    let _guard = GapGuard::acquire()?;
+    let src = source(state, &playlist_id).ok_or("gone")?;
+    ensure_source_account(state, &playlist_id, &src)?;
+    if !src.add_only || !read_gaps(state, &playlist_id, &src).is_some_and(|r| r.rows.iter().any(|r| r.key == key)) {
+        return Err("source_changed".into());
+    }
+    if candidate.unavailable || candidate.video_id.is_empty() || candidate.video_id.len() > 128 ||
+        !candidate.video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("invalid_video_id".into());
+    }
+    let identity = state.it.comments_identity();
+    let check = || -> Result<(), String> {
+        ensure_source_account(state, &playlist_id, &src)?;
+        if state.it.comments_identity() != identity ||
+            !source(state, &playlist_id).is_some_and(|s| s.url == src.url && s.account == src.account && s.add_only) ||
+            !read_gaps(state, &playlist_id, &src).is_some_and(|r| r.rows.iter().any(|r| r.key == key)) {
+            return Err("source_changed".into());
+        }
+        Ok(())
+    };
+    if is_local_playlist(&playlist_id) {
+        check()?;
+        let id = local_id(&playlist_id).ok_or("gone")?;
+        let song = crate::commands::playlist_row(candidate.clone());
+        let json = serde_json::to_string(&song).map_err(|e| e.to_string())?;
+        state.db.add_local_playlist_tracks(id, &[(song.video_id, json)], now_secs()).map_err(|e| e.to_string())?;
+    } else {
+        let client = crate::commands::editable_playlist(state, &playlist_id)?;
+        before_youtube(state, None, Ask::Search).await.map_err(Halt::code)?;
+        let page = state.it.playlist(client, &playlist_id, None).await.map_err(|e| e.to_string())?;
+        if !page.owned { return Err("not_editable".into()); }
+        before_youtube(state, None, Ask::Write).await.map_err(Halt::code)?;
+        check()?;
+        state.it.playlist_add(client, &playlist_id, &candidate.video_id, false).await.map_err(|e| e.to_string())?;
+        check()?;
+        state.db.add_playlist_track(&playlist_id, &candidate.video_id);
+    }
+    check()?;
+    // Scope the explicit decision to this source/destination pair, including private uploads.
+    if let Some(mut report) = read_gaps(state, &playlist_id, &src) {
+        report.manual.insert(key.clone(), candidate.video_id);
+        report.rows.retain(|r| r.key != key);
+        save_gaps(state, &playlist_id, &report)?;
+    }
+    Ok(())
+}
+
 async fn run_append_update(
     state: Arc<AppState>, gen: u64, playlist_id: String, old: Source, name: String, keys: Vec<String>,
 ) {
@@ -2010,7 +2152,7 @@ async fn run_append_update(
         Err(h) => return halt(&state, gen, h),
     };
     let edits = import_metadata(&state);
-    let Some((add, missing, already)) = with_job(gen, |j| append_candidates(j, &keys, &current, &edits)) else { return; };
+    let Some((add, _missing, _already)) = with_job(gen, |j| append_candidates(j, &keys, &current, &edits)) else { return; };
     let local = is_local_playlist(&playlist_id);
     if !alive(gen) { return; }
     if let Err(e) = ensure_source_account(&state, &playlist_id, &old) {
@@ -2019,16 +2161,16 @@ async fn run_append_update(
     if !local && rows.len().saturating_add(add.len()) > YTM_PLAYLIST_MAX {
         return finish(&state, gen, Phase::Failed, Some("playlist_capacity".into()));
     }
-    let added = if local {
+    let accepted = if local {
         // Only append, in a single local DB transaction. Never call apply_local's sorting routine.
-        let result = (|| -> Result<usize, String> {
+        let result = (|| -> Result<Vec<SongItem>, String> {
             let key = local_id(&playlist_id).ok_or("gone")?;
             let payload = add.iter().map(|s| {
                 let s = crate::commands::playlist_row(s.clone());
                 serde_json::to_string(&s).map(|json| (s.video_id, json))
             }).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
             state.db.add_local_playlist_tracks(key, &payload, now_secs())
-                .map(|r| r.into_iter().filter(|b| *b).count()).map_err(|e| e.to_string())
+                .map(|r| add.iter().zip(r).filter_map(|(s, ok)| ok.then(|| s.clone())).collect()).map_err(|e| e.to_string())
         })();
         match result { Ok(n) => n, Err(e) => return finish(&state, gen, Phase::Failed, Some(e)) }
     } else {
@@ -2037,10 +2179,24 @@ async fn run_append_update(
             Ok(added) => added, Err(h) => return halt(&state, gen, h),
         };
         for (v, _) in &added { state.db.add_playlist_track(&playlist_id, v); }
-        added.len()
+        let accepted: HashSet<_> = added.iter().map(|(v,_)| v.as_str()).collect();
+        add.iter().filter(|s| accepted.contains(s.video_id.as_str())).cloned().collect()
     };
+    if let Err(e) = ensure_source_account(&state, &playlist_id, &old) {
+        return finish(&state, gen, Phase::Failed, Some(e));
+    }
+    let added = accepted.len();
+    let Some(gap_rows) = with_job(gen, |j| collect_gaps(j, &keys, &current, &accepted, &edits)) else { return; };
+    let gap_count = gap_rows.len();
+    let already = keys.len().saturating_sub(added + gap_count);
     if let Some(mut src) = source(&state, &playlist_id) {
-        if src.url == old.url && src.add_only && src.account == old.account {
+        if src.url == old.url && src.add_only && src.account == old.account && source_account_ok(&state, &playlist_id, &src) {
+            let mut manual = read_gaps(&state, &playlist_id, &src).map(|r| r.manual).unwrap_or_default();
+            let current_keys: HashSet<&str> = keys.iter().map(String::as_str).collect();
+            manual.retain(|k, _| current_keys.contains(k.as_str()));
+            if let Err(e) = save_gaps(&state, &playlist_id, &GapReport { url: src.url.clone(), account: src.account.clone(), rows: gap_rows, manual }) {
+                return finish(&state, gen, Phase::Failed, Some(e));
+            }
             src.keys = keys;
             src.checked = now_secs();
             save_source(&state, &playlist_id, &src);
@@ -2048,7 +2204,7 @@ async fn run_append_update(
     }
     with_job(gen, |j| j.results.push(ListResult {
         kind: ListKind::Playlist, name, id: playlist_id.clone(), local, added,
-        missing: missing + add.len().saturating_sub(added), removed: 0, already_present: Some(already),
+        missing: gap_count, removed: 0, already_present: Some(already),
     }));
     finish(&state, gen, Phase::Done, None);
 }
@@ -2251,7 +2407,8 @@ fn due(state: &AppState, now: i64) -> Vec<(String, Source)> {
 
 /// No import of the user's in the way: nothing held, or only a finished update.
 fn slot_free() -> bool {
-    IMPORT.lock().unwrap().job.as_ref().map_or(true, |j| j.update_of.is_some() && !j.running())
+    let g = IMPORT.lock().unwrap();
+    !g.gap_busy && g.job.as_ref().map_or(true, |j| j.update_of.is_some() && !j.running())
 }
 
 async fn auto_pass(state: &Arc<AppState>) {
@@ -2430,6 +2587,27 @@ mod tests {
         let live = song("live","Song A (Live)","Artist",None,"3:00");
         assert!(!same_recording(&job.rows[0].track, &live));
         assert!(!same_recording(&job.rows[0].track, &song("long","Song A","Artist",None,"4:00")));
+    }
+
+    #[test]
+    fn append_only_report_keeps_ambiguous_and_failed_adds() {
+        let mut job = Job::new(1, vec![SourceList {
+            kind: ListKind::Playlist, name: "test".into(), owner: None, cover: None, url: None,
+            tracks: vec![src("A", &["Artist"], None, Some(180)), src("B", &["Artist"], None, Some(181)),
+                src("C", &["Artist"], None, Some(182)), src("D", &["Artist"], None, Some(183))],
+            skipped: 0, truncated: false,
+        }]);
+        let a = song("a","A","Artist",None,"3:00");
+        let b = song("b","B","Artist",None,"3:01");
+        let c = song("c","C","Artist",None,"3:02");
+        job.resolve(0,(Tier::Matched,Some(a.clone()),vec![]));
+        job.resolve(1,(Tier::Matched,Some(b.clone()),vec![]));
+        job.resolve(2,(Tier::Check,Some(c.clone()),vec![c]));
+        job.resolve(3,(Tier::Missing,None,vec![]));
+        let gaps = collect_gaps(&job,&job.lists[0].keys,&[a],&[b],&HashMap::new());
+        assert_eq!(gaps.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["C","D"]);
+        let failed = collect_gaps(&job,&job.lists[0].keys,&[],&[],&HashMap::new());
+        assert_eq!(failed.len(),4);
     }
 
     #[test]

@@ -31,10 +31,12 @@
 	import { playItem } from '$lib/browse';
 	import { toggleMode } from 'mode-watcher';
 	import { Button } from '$lib/components/ui/button';
-	import { DISCORD_URL, ON_REPEAT_ID, isLocalPlaylist, openExternal, togglePause, type BrowseItem } from '$lib/api';
+	import { DISCORD_URL, ON_REPEAT_ID, LIKED_MUSIC_ID, isLocalPlaylist, openExternal, togglePause, type BrowseItem } from '$lib/api';
 	import { thumb } from '$lib/thumb';
 	import PlaylistMenu from './PlaylistMenu.svelte';
 	import {
+		auth,
+		savedIn,
 		library,
 		personal,
 		playback,
@@ -46,6 +48,7 @@
 	import { mergeSaved, orderLibrary } from '$lib/personal';
 	import { t } from '$lib/i18n.svelte';
 	import { imp } from '$lib/import.svelte';
+	import { playlistDrop } from '$lib/playlist-drop.svelte';
 
 	const nav = $derived([
 		{ href: '/', label: t('nav.home'), icon: Home01Icon },
@@ -97,6 +100,11 @@
 			.map((p) => p.trim())
 			.filter((p) => /\d/.test(p))
 			.at(-1) ?? s;
+
+	const copyTarget = (item: BrowseItem) => item.kind === 'playlist' &&
+		item.id !== LIKED_MUSIC_ID && item.id !== ON_REPEAT_ID &&
+		!savedIn.readOnly.includes(item.id) && library.items.some(p => p.id === item.id) &&
+		(isLocalPlaylist(item.id) || !!auth.account?.signedIn);
 
 	const playlistHref = (item: BrowseItem) =>
 		item.kind === 'album'
@@ -275,7 +283,7 @@
 		<!-- `relative z-0` gives the list its own stacking context, which keeps its scrollbar on
 		     screen. Without it, the ⋯ button fading in on a hovered row blanks the thumb on WebKitGTK
 		     for as long as the fade runs (#420, same bug as #343). -->
-		<div class="min-h-0 flex-1 overflow-y-auto relative z-0">
+		<div class="min-h-0 flex-1 overflow-y-auto relative z-0" data-playlist-copy-scroll>
 			{#each playlists as pl, i (pl.id)}
 				{@const current = playingFrom === pl.id}
 				<!-- One element per row: `animate:flip` takes the only child of a keyed each. -->
@@ -284,7 +292,8 @@
 					     <button> inside an <a> is invalid HTML. pr-9 keeps the title clear of the ⋯ that
 					     overlays the row on hover. The link takes its hover from the row so the highlight
 					     stays while the pointer is on either button. -->
-					<div class="group/row relative" data-ctx>
+					<div class="group/row relative rounded-lg {playlistDrop.active && playlistDrop.target === pl.id ? 'ring-2 ring-inset ring-primary bg-primary/15' : ''}"
+						data-ctx data-playlist-copy-target={copyTarget(pl) ? pl.id : undefined}>
 						<a
 							href={playlistHref(pl)}
 							title={pl.title}

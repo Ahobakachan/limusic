@@ -2940,6 +2940,16 @@ pub fn import_set_match_metadata(state: St<'_>, edits: crate::import::MatchOverr
     crate::import::set_match_metadata(&state, edits)
 }
 
+#[tauri::command]
+pub fn import_gaps(state: St<'_>, playlist_id: String) -> Result<Option<Vec<crate::import::GapRow>>, String> {
+    crate::import::gaps(&state, &playlist_id)
+}
+
+#[tauri::command]
+pub async fn import_resolve_gap(state: St<'_>, playlist_id: String, key: String, candidate: SongItem) -> Result<(), String> {
+    crate::import::resolve_gap(&state, playlist_id, key, candidate).await
+}
+
 /// "Update from Spotify": re-read the playlist's link and apply what changed.
 #[tauri::command]
 pub async fn import_update(

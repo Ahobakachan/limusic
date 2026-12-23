@@ -8,7 +8,7 @@
 	import { durationSecs } from '$lib/nowlyrics.svelte';
 	import { t } from '$lib/i18n.svelte';
 
-	let { original, candidate, disabled = false }: { original: SongItem; candidate: SongItem | null; disabled?: boolean } = $props();
+	let { original, candidate, disabled = false }: { original?: SongItem | null; candidate: SongItem | null; disabled?: boolean } = $props();
 	let active = $state<SongItem | null>(null);
 	let loading = $state(false);
 	let paused = $state(false);
@@ -105,9 +105,11 @@
 
 <div class="space-y-2 rounded-md border p-3">
 	<div class="flex flex-wrap items-center gap-2">
-		<Button size="sm" variant="outline" disabled={disabled || loading || !original.video_id} onclick={() => start(original)}>
-			{t('plus_repair.original_preview')} {original.duration ?? ''}
-		</Button>
+		{#if original}
+			<Button size="sm" variant="outline" disabled={disabled || loading || !original.video_id} onclick={() => original && start(original)}>
+				{t('plus_repair.original_preview')} {original.duration ?? ''}
+			</Button>
+		{/if}
 		<Button size="sm" variant="outline" disabled={disabled || loading || !candidate} onclick={() => candidate && start(candidate)}>
 			{t('plus_repair.candidate_preview')} {candidate?.duration ?? ''}
 		</Button>

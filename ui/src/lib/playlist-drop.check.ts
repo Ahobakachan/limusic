@@ -1,0 +1,14 @@
+import type { BrowseItem, SongItem } from './api.ts';
+import { copyDropAllowed } from './playlist-drop.ts';
+const check=(x:unknown,msg:string)=>{if(!x)throw Error(msg)};
+const list=(id:string)=>({id,kind:'playlist',title:id}) as BrowseItem;
+const song=(id:string,unavailable=false)=>({video_id:id,unavailable}) as SongItem;
+const local=(id:string)=>id.startsWith('local:');
+const ok=(id:string,songs:SongItem[])=>copyDropAllowed(list(id),'source',songs,local,local);
+check(ok('other',[song('a'),song('b')]),'copy selected tracks');
+check(!ok('source',[song('a')]),'no copy into source');
+check(!ok('other',[song('a',true)]),'do not copy unplayable placeholders');
+check(!ok('other',[song('local:a')]),'no device files into remote playlist');
+check(ok('local:other',[song('local:a')]),'device files into local list');
+check(!ok('other',[]),'empty selection');
+console.log('ok');

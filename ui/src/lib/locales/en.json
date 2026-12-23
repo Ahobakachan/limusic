@@ -2242,6 +2242,12 @@
 		"switched_to": "Switched to {name}"
 	},
 	"import": {
+		"gaps_title": "Unresolved Spotify tracks",
+		"gaps_hint": "Latest append report. Select an alternative and add it to this playlist. Existing rows are not removed.",
+		"gaps_no_report": "Run append from Spotify first to generate a report.",
+		"gaps_empty": "All tracks from the latest append were matched.",
+		"gap_add": "Confirm and add",
+		"gap_resolved": "Recording matched and added (or already present)",
 		"append_target": "Import destination",
 		"append_new": "Create a new playlist",
 		"append_action": "Append from Spotify",

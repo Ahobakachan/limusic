@@ -55,6 +55,8 @@
 	import { ON_REPEAT_ID } from '$lib/api';
 	import type { BrowseItem, PlaylistPage, SongItem } from '$lib/api';
 	import { playlistGesture, type RowPress } from '$lib/playlist-gesture';
+	import { playlistDrop } from '$lib/playlist-drop.svelte';
+	import { copyDropAllowed } from '$lib/playlist-drop';
 	import { canDropAt, planGroupMove, groupPositionBoundary, canDropGroupAt, orderReadbackStatus, applyPlaylistMove, planRestoreOrder, appendPlaylistPage, type PlaylistMove } from '$lib/reorder';
 	import { getCached, putCached, invalidateCachedPrefix } from '$lib/pagecache';
 	import { thumb } from '$lib/thumb';
@@ -64,6 +66,7 @@
 	import { rowScroller } from '$lib/rows.svelte';
 	import { restoreTo } from '$lib/scrollrestore';
 	import { t } from '$lib/i18n.svelte';
+	import SpotifyGapsDialog from '$lib/components/SpotifyGapsDialog.svelte';
 	import { imp, updateFromSpotify, importError, openImportForPlaylist } from '$lib/import.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 
@@ -79,6 +82,9 @@
 	} from '$lib/sort';
 	import {
 		addPick,
+		addSongsToPlaylist,
+		savedIn,
+		ui,
 		addToLibrary,
 		auth,
 		library,
@@ -134,11 +140,14 @@
 	let dragIds = $state.raw<ReadonlySet<string>>(new Set());
 	let movePosition = $state<number | undefined>(1);
 	let preparingMove = $state(false);
+	let dragSongs: SongItem[] = [];
+	let reorderDrag = false;
 
 	function clearDrag() {
 		dragFrom = null;
 		dropAt = null;
 		dragIds = new Set();
+		dragSongs = []; reorderDrag = false; playlistDrop.active = false; playlistDrop.target = '';
 	}
 
 	function selectedIds(): Set<string> | null {
@@ -150,9 +159,20 @@
 	}
 
 	function rowDraggable(n: number) {
-		return canReorder && !moving && !preparingMove && !!shown[n]?.set_video_id &&
+		const row = shown[n];
+		return !!row && !moving && !preparingMove && !resorting && !updatingFromSpotify && !repairApplying &&
+			((canReorder && !!row.set_video_id) || (!ui.addPending && !!row.video_id && !row.unavailable)) &&
 			(!selection.active || (selection.has(selection.visibleKeys[n]) &&
 				!selection.pending && !selection.hidden && !selection.selectingAll));
+	}
+
+	function sidebarTarget(targetId: string) {
+		const target = library.items.find(p => p.id === targetId);
+		if (!target || targetId === api.LIKED_MUSIC_ID || targetId === api.ON_REPEAT_ID ||
+			ui.addPending || savedIn.readOnly.includes(targetId) ||
+			(!api.isLocalPlaylist(targetId) && !auth.account?.signedIn) ||
+			!copyDropAllowed(target, id, dragSongs, api.isLocalPlaylist, api.isLocalId)) return undefined;
+		return target;
 	}
 
 	function armRow(n: number): RowPress | undefined {
@@ -167,15 +187,26 @@
 			beginDrag() {
 				if (!current() || !rowDraggable(n) || selection.visibleKeys[n] !== key || shown[n]?.set_video_id !== item.set_video_id) return false;
 				const ids = selection.active ? selectedIds() : new Set<string>();
-				if (!ids || (selection.active && !ids.has(item.set_video_id!))) return false;
-				dragIds = ids;
+				reorderDrag = canReorder && !!item.set_video_id &&
+					(!selection.active || !!ids?.has(item.set_video_id));
+				dragSongs = selection.active ? [...selection.songs] : [item];
+				if (!reorderDrag && (ui.addPending || dragSongs.some(s => !s.video_id || s.unavailable))) return false;
+				dragIds = ids ?? new Set();
 				dragFrom = n;
+				playlistDrop.active = true;
 				return true;
 			},
 			aim(x, y) {
+				playlistDrop.target = '';
 				if (!current() || dragFrom === null || !scrollerEl) { dropAt = null; return; }
+				const hit = document.elementFromPoint(x,y);
+				const targetId = hit?.closest<HTMLElement>('[data-playlist-copy-target]')?.dataset.playlistCopyTarget;
+				if (targetId && sidebarTarget(targetId)) {
+					playlistDrop.target = targetId; dropAt = null; return;
+				}
+				if (!reorderDrag) { dropAt = null; return; }
 				const box = scrollerEl.getBoundingClientRect();
-				const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-playlist-index]');
+				const row = hit?.closest<HTMLElement>('[data-playlist-index]');
 				if (!row || !scrollerEl.contains(row) || x < box.left || x > box.right || y < box.top || y > box.bottom) {
 					dropAt = null; return;
 				}
@@ -187,9 +218,13 @@
 				dropAt = valid ? target : null;
 			},
 			drop() {
-				if (current() && dragFrom !== null && dropAt !== null) {
-					if (dragIds.size) void moveGroup(dragIds, dropAt);
-					else if (canReorder) void moveTrack(dragFrom, dropAt);
+				if (current() && dragFrom !== null) {
+					const target = sidebarTarget(playlistDrop.target);
+					if (target) void addSongsToPlaylist(target, [...dragSongs]);
+					else if (reorderDrag && dropAt !== null) {
+						if (dragIds.size) void moveGroup(dragIds, dropAt);
+						else if (canReorder) void moveTrack(dragFrom, dropAt);
+					}
 				}
 				clearDrag();
 			},
@@ -490,6 +525,7 @@
 	// Imported from a Spotify link (#375): the header offers to bring it up to date with Spotify,
 	// and the menu to keep it up to date on its own.
 	let spotify = $state<api.SpotifySource | null>(null);
+	let gapsOpen = $state(false);
 	let bindingSpotify = $state(false);
 	let spotifyLink = $state('');
 	let spotifyBusy = $state(false);
@@ -498,6 +534,7 @@
 		const pid = id;
 		const epoch = auth.epoch;
 		spotify = null;
+		gapsOpen = false;
 		bindingSpotify = false;
 		spotifyError = '';
 		api.importSource(pid).then(src => {
@@ -1959,6 +1996,12 @@
 				{t(spotify ? 'import.change_source' : 'import.bind_source')}
 			</button>
 			{#if spotify}
+				{#if spotify.addOnly}
+					<button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+						disabled={updatingFromSpotify || moving || repairApplying} onclick={() => run(() => gapsOpen = true)}>
+						<HugeiconsIcon icon={Search01Icon} class="h-4 w-4" /> {t('import.gaps_title')}
+					</button>
+				{/if}
 				<label class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10">
 					<span class="flex-1">{t('import.keep_updated')}</span>
 					<Switch size="sm" checked={spotify.auto} disabled={updatingFromSpotify || spotifyBusy} onCheckedChange={setAutoUpdate} />
@@ -2057,4 +2100,8 @@
 {#if repairOpen}
 	<PlaylistRepairDialog readRows={scanRepairRows} apply={applyRepairBatch} onClose={() => repairOpen = false}
 		editable={editable && !isLocalList && !isLiked} busy={repairApplying || moving} />
+{/if}
+
+{#if gapsOpen}
+	<SpotifyGapsDialog playlistId={id} onClose={changed => { gapsOpen = false; if (changed) { invalidateCachedPrefix(`playlist:${id}`); void load(id); if (isLocalList) refreshLocalPlaylists(); } }} />
 {/if}

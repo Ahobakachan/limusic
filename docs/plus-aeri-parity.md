@@ -59,3 +59,24 @@ No remote YouTube mutations occur in the metadata milestone. A change to the ori
 - Regression tests cover deduplication by recording identity, metadata preservation,
   rejecting blank titles, and local sort without server writes. Cross-device metadata
   sync, metadata backup and native runtime smoke testing remain outstanding.
+
+## User-prioritized remainder (2026-12-23)
+- Skip new equalizer and advanced/music-aware crossfade features. Leave existing audio behavior intact.
+- Prioritize sidebar playlist drop, unresolved Spotify import review, metadata/artwork backup,
+  authorized external audio import, and Android feature parity including private metadata sync.
+- A-B repeat, sleep timer, skip-end silence, audio recognition and theme/shader enhancements
+  remain optional lower-priority work, not blockers for library-management releases.
+
+## Sidebar copying and unresolved Spotify import review (desktop)
+- Drag one row or a selected group to a writable playlist in the sidebar. This
+  copies tracks, skips existing video IDs, and leaves the source untouched.
+  Dragging within the current playlist retains manual reorder behavior.
+- Linked append-only Spotify playlists expose a review of missing and ambiguous
+  tracks after the next completed sync. Browse candidates, search music/videos,
+  paste a YouTube link, preview a candidate, or select a privately uploaded track.
+  Adding a replacement requires an explicit confirmation.
+- The latest completed sync's report and confirmed replacements are local to the
+  source/destination pair and account. A confirmed recording already present in
+  the destination is skipped by future syncs even with different metadata.
+  Reports from before installing this change are not reconstructed automatically.
+- Desktop only; native runtime, signed-in operations and Android parity are pending.

@@ -1774,6 +1774,8 @@ pub fn run() {
             commands::import_set_auto,
             commands::import_bind_source,
             commands::import_append_preview,
+            commands::import_gaps,
+            commands::import_resolve_gap,
             commands::import_set_match_metadata,
             commands::import_set_add_only,
             commands::import_update,

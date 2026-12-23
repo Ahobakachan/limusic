@@ -1253,6 +1253,11 @@ export const importSource = (playlistId: string) =>
 	invoke<SpotifySource | null>('import_source', { playlistId });
 export const importSetAuto = (playlistId: string, on: boolean) =>
 	invoke<void>('import_set_auto', { playlistId, on });
+export type ImportGap = Omit<ImportRow, 'tier'>;
+export const importGaps = (playlistId: string) =>
+	invoke<ImportGap[] | null>('import_gaps', {playlistId});
+export const importResolveGap = (playlistId: string, key: string, candidate: SongItem) =>
+	invoke<void>('import_resolve_gap', {playlistId,key,candidate});
 export const importAppendPreview = (playlistId: string, readId: number, listIndex: number) =>
 	invoke<ImportSnapshot>('import_append_preview', { playlistId, readId, listIndex });
 export const importSetMatchMetadata = (edits: Record<string, {title:string; artists:string; album?:string}>) =>
