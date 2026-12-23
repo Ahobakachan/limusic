@@ -1770,8 +1770,9 @@
 								<!-- data-row: what the scroller measures a row's real height from. -->
 								<div
 									role="listitem"
-									class="relative {canReorder ? 'select-none' : ''} {dragFrom === n || (item.set_video_id && dragIds.has(item.set_video_id)) ? 'opacity-40' : ''}"
+									class="relative {rowDraggable(n) ? 'select-none' : ''} {dragFrom === n || (item.set_video_id && dragIds.has(item.set_video_id)) ? 'opacity-40' : ''}"
 									data-playlist-index={n}
+									draggable={!selection.active && rowDraggable(n)}
 									data-row
 								>
 									{#if dropAt === n}

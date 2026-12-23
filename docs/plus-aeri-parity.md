@@ -101,3 +101,11 @@ No remote YouTube mutations occur in the metadata milestone. A change to the ori
 - Dragging remains available from the track-number handle and non-control body.
   On non-manual sorts, the handle explains that it only copies to another
   playlist; no hidden automatic switch of the playlist's sort preference.
+
+## Native single-row drag restoration
+- Restore the original browser dragstart/dragover/drop path on normal-mode rows,
+  while selected groups retain their mouse gesture. Both use the same validated
+  occurrence-based move plan. Native drag also supports copying into sidebar
+  playlists, and has bounded edge scroll and cleanup when cancelled.
+- Simulated native events check single-row drag initiation, drop and cancellation;
+  the Windows WebView interaction still needs a signed-in smoke test.

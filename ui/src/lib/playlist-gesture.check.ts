@@ -1,7 +1,9 @@
+import { PLAYLIST_ROW_MIME } from './dnd.ts';
 import { playlistGesture } from './playlist-gesture.ts';
 function ok(value: boolean, why: string) { if (!value) throw new Error(why); }
 class FakeElement extends EventTarget {
 	dataset = { playlistIndex: '12' };
+	draggable = false;
 	contains() { return true; }
 	closest(selector: string) { return selector === '[data-playlist-index]' ? this : null; }
 }
@@ -49,5 +51,24 @@ win.dispatchEvent(ev('mousemove',{clientY:45}));
 win.dispatchEvent(ev('mouseup',{clientY:45,buttons:0}));
 const lateDragClick=ev('click');node.dispatchEvent(lateDragClick);
 ok(drops===2 && lateDragClick.defaultPrevented,'menu selection never consumes a delayed drag');
+// Single track uses native dragstart/dragover/drop, and never starts the mouse path.
+node.draggable=true;
+Object.assign(globalThis, {document:{elementFromPoint:()=>null}});
+const transfer = {types: [] as string[], setData(type:string,_value:string){this.types.push(type);}, effectAllowed:'', dropEffect:''};
+node.dispatchEvent(ev('mousedown'));
+win.dispatchEvent(ev('mousemove',{clientY:45}));
+ok(drags===3,'native press does not start the group mouse path');
+node.dispatchEvent(ev('dragstart',{dataTransfer:transfer}));
+ok(drags===4 && transfer.types.includes(PLAYLIST_ROW_MIME),'single row enters native drag');
+const over=ev('dragover',{dataTransfer:transfer,clientY:55});
+win.dispatchEvent(over);
+ok(over.defaultPrevented && transfer.dropEffect==='move','native target accepts drag');
+win.dispatchEvent(ev('drop',{dataTransfer:transfer,clientY:55}));
+win.dispatchEvent(ev('dragend'));
+ok(drops===3,'native release submits exactly one move');
+node.dispatchEvent(ev('mousedown'));
+node.dispatchEvent(ev('dragstart',{dataTransfer:transfer}));
+win.dispatchEvent(ev('dragend'));
+ok(drops===3,'cancelled native drag writes nothing');
 destroy();
 console.log('ok: whole-row hold/drag lifecycle and menu-only selection');
