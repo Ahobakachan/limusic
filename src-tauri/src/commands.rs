@@ -3065,6 +3065,18 @@ pub async fn link_set_sharing(state: St<'_>, device_id: String, on: bool) -> Res
     Ok(())
 }
 
+/// Opt-in metadata-only sync for a particular already paired phone.
+#[tauri::command]
+pub async fn link_set_metadata_share(state: St<'_>, device_id: String, on: bool) -> Result<(), String> {
+    state.link.set_metadata_share(&device_id, on);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn link_metadata_reply(state: St<'_>, device_id: String, action: serde_json::Value) -> Result<(), String> {
+    state.link.metadata_reply(&device_id, action)
+}
+
 /// Appearance's "Match my other devices".
 #[tauri::command]
 pub async fn link_set_match_theme(state: St<'_>, on: bool) -> Result<(), String> {

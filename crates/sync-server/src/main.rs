@@ -1775,6 +1775,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn metadata_packets_are_forwarded_to_the_named_linked_device() {
+        let server = Server::default();
+        let (mut a, mut b) = two_devices(&server).await;
+        a.drain();
+        b.drain();
+        let payload = serde_json::json!({"kind": "sync_metadata_pull", "v": 1, "request": "abc", "revision": "", "index": 0});
+        b.send(&server, ClientMessage::Remote { action: payload.clone(), to: Some("a".into()) }).await;
+        let got = a.drain();
+        assert!(got.iter().any(|m| matches!(m, ServerMessage::Remote { from, action } if from == "b" && action == &payload)));
+        assert!(b.drain().is_empty());
+    }
+
+    #[tokio::test]
     async fn link_status_is_the_players_and_kept_for_joiners() {
         let server = Server::default();
         let (mut a, mut b) = two_devices(&server).await;

@@ -16,6 +16,7 @@ import type {
 } from './api';
 import { applyLtState, lt } from './lt.svelte';
 import { applyLinkState, link } from './link.svelte';
+import { startMetadataSync } from './metadata-sync.svelte';
 import { clearCached, invalidateCached, LIBRARY_SONGS_KEY } from './pagecache';
 import * as pl from './personal';
 import type { Personal } from './personal';
@@ -2279,7 +2280,8 @@ export function initApp(mini = false): () => void {
 			savePersonal();
 			pushSearches();
 		}),
-		api.onLinkSyncTheme(applyLinkedLook)
+		api.onLinkSyncTheme(applyLinkedLook),
+		startMetadataSync()
 	);
 	pushSearches(true);
 	pushLook();

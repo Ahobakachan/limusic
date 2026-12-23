@@ -1962,6 +1962,7 @@ export interface LinkDevice {
 	playing: boolean;
 	/** History and searches shared with it; null until the user answered. */
 	share: boolean | null;
+	metadataShare?: boolean;
 	/** Its last hello said it shares history back; null until it said hello. */
 	theyShare: boolean | null;
 }
@@ -2005,6 +2006,12 @@ export const onLinkState = (cb: (s: LinkState) => void): Promise<UnlistenFn> =>
 // it pushes them on every change and applies what a linked device sends.
 export const linkSetSharing = (deviceId: string, on: boolean) =>
 	invoke<void>('link_set_sharing', { deviceId, on });
+export const linkSetMetadataShare = (deviceId: string, on: boolean) =>
+    invoke<void>('link_set_metadata_share', { deviceId, on });
+export const linkMetadataReply = (deviceId: string, action: Record<string, unknown>) =>
+    invoke<void>('link_metadata_reply', { deviceId, action });
+export const onLinkMetadataPull = (cb: (p: {from: string; action: unknown}) => void): Promise<UnlistenFn> =>
+    listen<{from: string; action: unknown}>('link-metadata-pull', e => cb(e.payload));
 export const linkSetMatchTheme = (on: boolean) => invoke<void>('link_set_match_theme', { on });
 export const linkSyncSearches = (searches: SearchState) =>
 	invoke<void>('link_sync_searches', { searches });

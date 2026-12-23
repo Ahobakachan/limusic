@@ -320,6 +320,16 @@
 								onCheckedChange={(on) => share(d, on)}
 							/>
 						</div>
+                        <div class="mt-3 flex items-center justify-between gap-4 border-t pt-3">
+                            <div class="min-w-0">
+                                <p class="text-sm">{t('settings.devices.metadata_share')}</p>
+                                <p class="text-xs text-muted-foreground">{t('settings.devices.metadata_share_hint')}</p>
+                            </div>
+                            <Switch checked={d.metadataShare === true}
+                                disabled={!!link.server && !link.server.startsWith('wss://')}
+                                aria-label={t('settings.devices.metadata_share')}
+                                onCheckedChange={(on) => run(api.linkSetMetadataShare(d.id, on))} />
+                        </div>
 					</div>
 				{/each}
 			</div>

@@ -1803,6 +1803,8 @@ pub fn run() {
             commands::link_unlink,
             commands::link_forget,
             commands::link_set_sharing,
+            commands::link_set_metadata_share,
+            commands::link_metadata_reply,
             commands::link_set_match_theme,
             commands::link_sync_searches,
             commands::link_sync_look,

@@ -31,6 +31,7 @@ const PAGE: usize = 200;
 const PEERS: &str = "link_sync_peers";
 /// Appearance's "Match my other devices".
 const MATCH_THEME: &str = "link_match_theme";
+const METADATA_SHARE: &str = "link_metadata_share";
 /// When the user last changed the look here (unix ms). Unset reads 0; switching Match on writes -1,
 /// older than any look, so the other device's wins even when it was never changed.
 const THEME_AT: &str = "link_theme_at";
@@ -84,6 +85,39 @@ impl LinkSession {
 
     fn sharing(&self, id: &str) -> bool {
         self.peers().get(id).and_then(|p| p.share) == Some(true)
+    }
+
+    /// Separate, explicitly enabled per-device consent for metadata. No insecure ws:// relays.
+    pub(super) fn metadata_share(&self, id: &str) -> bool {
+        self.db.get_setting(METADATA_SHARE).and_then(|s| serde_json::from_str::<HashMap<String, bool>>(&s).ok())
+            .and_then(|all| all.get(id).copied()).unwrap_or(false)
+    }
+
+    pub fn set_metadata_share(&self, id: &str, on: bool) {
+        {
+            let _guard = self.sync();
+            let mut all = self.db.get_setting(METADATA_SHARE).and_then(|s| serde_json::from_str::<HashMap<String, bool>>(&s).ok()).unwrap_or_default();
+            if on { all.insert(id.to_owned(), true); } else { all.remove(id); }
+            self.db.set_setting(METADATA_SHARE, &serde_json::to_string(&all).unwrap_or_default());
+        }
+        self.emit_state();
+    }
+
+    fn metadata_allowed(&self, id: &str) -> bool {
+        let inner = self.lock();
+        inner.joined && inner.config.as_ref().is_some_and(|c| c.server.is_empty() || c.server.starts_with("wss://"))
+            && inner.room.users.iter().any(|u| u.user_id == id && u.user_id != inner.me() && u.is_connected)
+            && self.metadata_share(id)
+    }
+
+    pub fn metadata_reply(&self, to: &str, action: Value) -> Result<(), String> {
+        if action.get("kind").and_then(Value::as_str) != Some("sync_metadata_reply") ||
+            serde_json::to_vec(&action).map_or(true, |v| v.len() > 96 * 1024) ||
+            !self.metadata_allowed(to) {
+            return Err("Metadata sync not allowed or packet is too large".into());
+        }
+        self.send_to(to, action);
+        Ok(())
     }
 
     pub(super) fn match_theme(&self) -> bool {
@@ -148,6 +182,10 @@ impl LinkSession {
         let mut s = self.sync();
         match id {
             Some(id) => {
+                let mut all = self.db.get_setting(METADATA_SHARE).and_then(|s| serde_json::from_str::<HashMap<String, bool>>(&s).ok()).unwrap_or_default();
+                if all.remove(id).is_some() {
+                    self.db.set_setting(METADATA_SHARE, &serde_json::to_string(&all).unwrap_or_default());
+                }
                 s.heard.remove(id);
                 s.sent_up_to.remove(id);
                 if s.prompt.as_deref() == Some(id) {
@@ -163,6 +201,7 @@ impl LinkSession {
                 s.sent_up_to.clear();
                 s.prompt = None;
                 self.db.delete_setting(PEERS);
+                self.db.delete_setting(METADATA_SHARE);
             }
         }
     }
@@ -217,6 +256,11 @@ impl LinkSession {
                 }
                 if h.theme {
                     self.send_theme(from);
+                }
+            }
+            "sync_metadata_pull" if self.metadata_allowed(from) => {
+                if serde_json::to_vec(a).is_ok_and(|v| v.len() <= 1024) {
+                    let _ = self.app.emit("link-metadata-pull", json!({"from": from, "action": a}));
                 }
             }
             "sync_pull" => {
