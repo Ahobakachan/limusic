@@ -1360,6 +1360,12 @@
 									control: backupRestoreButton,
 									tall: true
 								})}
+								{@render row({
+									title: t('plus_backup.title'),
+									desc: t('plus_backup.hint'),
+									control: metadataBackupButton,
+									tall: true
+								})}
 								<AutomaticBackupSettings />
 							</div>
 						</section>
@@ -1531,6 +1537,8 @@
 {#snippet playOnStartSwitch()}<Switch checked={playOnStartOn} onCheckedChange={setPlayOnStart} />{/snippet}
 {#snippet autostartSwitch()}<Switch checked={autostartOn} onCheckedChange={setAutostart} />{/snippet}
 {#snippet startMinimizedSwitch()}<Switch checked={startMinimizedOn} onCheckedChange={setStartMinimized} />{/snippet}
+{#snippet metadataBackupButton()}<Button variant="outline" size="xs" class="h-7 px-2.5"
+	onclick={() => (ui.metadataBackupOpen = true)}>{t('plus_backup.open')}</Button>{/snippet}
 {#snippet backupExportButton()}<Button
 		variant="outline"
 		size="xs"

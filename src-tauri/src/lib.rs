@@ -1845,6 +1845,7 @@ pub fn run() {
             commands::lyrics_parse,
             commands::save_synced_lyrics,
             commands::backup_export,
+            commands::save_metadata_backup,
             commands::backup_live,
             commands::backup_manifest,
             commands::backup_restore,

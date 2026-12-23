@@ -2,6 +2,7 @@
 // source file tags, or YouTube metadata.
 import { browser } from '$app/environment';
 import { importSetMatchMetadata, type SongItem, type NowPlaying, type Lyrics } from './api';
+import { selectedRecords, type MetadataRecord, type MergePolicy } from './metadata-backup';
 import { displayTrack, isChannelId, nowTrackSource, validCredits, type TrackOverride } from './track-metadata';
 
 const KEY = 'limusic-plus:track-metadata:v1';
@@ -63,4 +64,31 @@ export function syncImportMetadata() {
 	const next = syncing.catch(() => {}).then(() => importSetMatchMetadata(edits));
 	syncing = next;
 	return next;
+}
+
+/** Snapshot of the device-local values for a portable backup, not the YouTube account. */
+export function metadataSnapshot(): MetadataRecord[] {
+	return Object.entries($state.snapshot(overrides)).map(([id, value]) => ({ id, value }));
+}
+
+/** Stage localStorage while the artwork transaction is open. If it aborts, restore exactly
+ * what was there, unless another writer has changed the store in the meantime. */
+export function stageMetadataMerge(records: MetadataRecord[], policy: MergePolicy) {
+	const before = $state.snapshot(overrides);
+	const incoming = selectedRecords(records, new Set(Object.keys(before)), policy);
+	if (!incoming.length) return { count: 0, rollback: () => {} };
+	const next = Object.fromEntries([...Object.entries(before), ...incoming.map(r => [r.id, r.value] as const)]);
+	const previous = localStorage.getItem(KEY);
+	const written = JSON.stringify(next);
+	localStorage.setItem(KEY, written);
+	overrides = next;
+	return {
+		count: incoming.length,
+		rollback() {
+			if (localStorage.getItem(KEY) !== written) throw new Error('Metadata changed during restore; check the current edits.');
+			if (previous === null) localStorage.removeItem(KEY);
+			else localStorage.setItem(KEY, previous);
+			overrides = before;
+		}
+	};
 }

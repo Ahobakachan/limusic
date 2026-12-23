@@ -53,6 +53,7 @@
 	import MusicUploadDialog from '$lib/components/MusicUploadDialog.svelte';
 	import { handleMusicDrop } from '$lib/music-upload.svelte';
 	import BackupDialog from '$lib/components/BackupDialog.svelte';
+	import MetadataBackupDialog from '$lib/components/MetadataBackupDialog.svelte';
 	import KaraokeSetupDialog from '$lib/components/KaraokeSetupDialog.svelte';
 	import { handleImportDrop, initImport } from '$lib/import.svelte';
 	import MiniPlayer from '$lib/components/MiniPlayer.svelte';
@@ -436,6 +437,7 @@
 	<ImportDialog />
 	<MusicUploadDialog />
 	<BackupDialog />
+	{#if ui.metadataBackupOpen}<MetadataBackupDialog />{/if}
 	<KaraokeSetupDialog />
 
 	<!-- The notification banners below run at z-[100]. Dialogs and menus sit at z-50 and portal to

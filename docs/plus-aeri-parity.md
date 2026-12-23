@@ -109,3 +109,9 @@ No remote YouTube mutations occur in the metadata milestone. A change to the ori
   playlists, and has bounded edge scroll and cleanup when cancelled.
 - Simulated native events check single-row drag initiation, drop and cancellation;
   the Windows WebView interaction still needs a signed-in smoke test.
+
+## Portable metadata backup (desktop)
+- Settings > Data > Track metadata and artwork backup: export a separate versioned JSON file containing device-local title, independent artist credits, album/year, lyrics and actual custom JPEG artwork. No credentials, original audio, remote playlist writes or listening history are included. Local recording identifiers can contain original file paths; the file is unencrypted and intended for private use.
+- Restore previews file counts and validates IDs, duplicate rows, known metadata fields, version, JPEG bytes and frame dimensions before any changes. Keep existing edits/covers by default, or explicitly replace overlapping records. Never remove edits missing from the file. Artwork is written in one IndexedDB transaction, with compensating localStorage rollback on abort; importer matching metadata refreshes after success. No app relaunch needed.
+- Version 1 limits: 128 MiB per file, 100,000 records per section, 2 MiB per JPEG with square dimensions at most 720px. Local file IDs are exact and are not remapped between machines. Separate manual backup only; automatic backups and Android restore are not yet integrated.
+- The next milestone is the Android overlay using the same recording and field schema, followed by opt-in account-scoped peer sync with per-field versions/tombstones and bounded artwork transfers. Keep credentials and track audio out of the protocol. Custom track ratings are excluded by user request.

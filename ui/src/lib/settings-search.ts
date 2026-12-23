@@ -307,6 +307,7 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 			['settings.data.other', 'settings.data.other_hint'],
 			['settings.data.backup_export', 'settings.data.backup_export_hint'],
 			['settings.data.backup_restore', 'settings.data.backup_restore_hint'],
+			['plus_backup.title', 'plus_backup.hint'],
 			['settings.data.auto_backup', 'settings.data.auto_backup_hint']
 		]
 	],

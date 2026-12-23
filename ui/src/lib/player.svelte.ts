@@ -1639,6 +1639,7 @@ export const ui = $state({
 	ltOpen: false, // the Listen Together modal
 	ltPendingInvite: null as string | null, // pre-filled invite from a `limusic://listen/...` deep link
 	linkOpen: false, // the "open a pasted link" modal
+	metadataBackupOpen: false, // private portable metadata and artwork
 	backupMode: null as 'export' | 'restore' | null, // the backup dialog, in the direction it was opened
 	paletteOpen: false, // the Ctrl+K search palette
 	theaterOpen: false, // fullscreen theater view (artwork + lyrics and/or queue)

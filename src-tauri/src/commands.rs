@@ -3645,6 +3645,59 @@ pub async fn backup_export(
     Ok(true)
 }
 
+/// Portable metadata-only JSON from the webview. A native save chooser is the only way to
+/// select the output path; replacing the file publishes complete bytes, not a truncated backup.
+#[tauri::command]
+pub async fn save_metadata_backup(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    request: tauri::ipc::Request<'_>,
+) -> Result<bool, String> {
+    use std::io::Write;
+    use tauri_plugin_dialog::DialogExt;
+
+    #[derive(serde::Deserialize)]
+    struct Header {
+        format: String,
+        version: u32,
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("unreadable".into());
+    };
+    if bytes.is_empty() || bytes.len() > 128 * 1024 * 1024 {
+        return Err("Metadata backup exceeds 128 MiB.".into());
+    }
+    let header: Header = serde_json::from_slice(bytes).map_err(|_| "Invalid metadata backup.")?;
+    if header.format != "limusic-plus-metadata" || header.version != 1 {
+        return Err("Invalid metadata backup.".into());
+    }
+    let dialog = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Limusic Plus metadata", &["json"])
+        .set_file_name("limusic-plus-metadata.json");
+    let Some(file) = dialog.blocking_save_file() else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        let mut temp = tempfile::Builder::new()
+            .prefix(".limusic-metadata-")
+            .suffix(".partial")
+            .tempfile_in(parent)
+            .map_err(|e| e.to_string())?;
+        temp.write_all(&bytes).map_err(|e| e.to_string())?;
+        temp.as_file().sync_all().map_err(|e| e.to_string())?;
+        temp.persist(&path).map_err(|e| e.error.to_string())?;
+        Ok(())
+    }).await.map_err(|e| e.to_string())??;
+    Ok(true)
+}
+
 /// What the export picker offers: every section with the count it would carry right now.
 #[tauri::command]
 pub async fn backup_live(state: St<'_>, web: String) -> Result<crate::backup::Manifest, String> {

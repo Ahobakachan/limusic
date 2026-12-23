@@ -1,4 +1,22 @@
 {
+	"plus_backup": {
+		"title": "Track metadata and artwork backup",
+		"hint": "Export or merge your private track edits and cover images.",
+		"open": "Manage",
+		"private_hint": "A separate, unencrypted JSON file for this device’s custom tags, lyrics and covers. It can contain local file paths, but no credentials or audio. Keep it private.",
+		"export": "Export backup",
+		"choose": "Choose backup file",
+		"contents": "Track edits: {metadata} · Covers: {artwork}",
+		"policy": "If the same recording already has an edit",
+		"keep": "Keep existing edits and covers",
+		"replace": "Use edits and covers from backup",
+		"keep_hint": "Only missing entries are added. Existing custom values remain unchanged.",
+		"replace_hint": "Matching entries are overwritten; entries absent from the file are never deleted.",
+		"restore": "Restore selected file",
+		"exported": "Metadata backup saved.",
+		"restored": "Restored track edits: {metadata} · Covers: {artwork}.",
+		"matcher_pending": "Spotify match metadata will be refreshed on next launch."
+	},
 	"plus_upload": {
 		"local_file": "Local file",
 		"external_url": "Direct audio URL",

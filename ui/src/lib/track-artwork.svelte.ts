@@ -4,6 +4,7 @@ import { browser } from '$app/environment';
 import { SvelteMap } from 'svelte/reactivity';
 import { catalogCoverUrl } from './cover-search';
 import { thumb } from './thumb';
+import { selectedRecords, type MergePolicy } from './metadata-backup';
 
 const STORE = 'covers';
 let dbPromise: Promise<IDBDatabase> | undefined;
@@ -138,4 +139,54 @@ export async function saveCatalogArtwork(id: string, value: string) {
 	try { file = await download(sized); }
 	catch (e) { if (sized === url) throw e; file = await download(url); }
 	await saveTrackArtwork(id, file);
+}
+
+export type StoredArtwork = { id: string; blob: Blob };
+
+/** Read the key and Blob arrays from the same IDB read transaction. */
+export async function artworkSnapshot(): Promise<StoredArtwork[]> {
+	const db = await database();
+	const store = db.transaction(STORE).objectStore(STORE);
+	const [keys, covers] = await Promise.all([read(store.getAllKeys()), read<Blob[]>(store.getAll())]);
+	if (keys.length !== covers.length || keys.some(k => typeof k !== 'string') || covers.some(b => !(b instanceof Blob)))
+		throw new Error('Invalid local artwork store');
+	return covers.map((blob, i) => ({ id: keys[i] as string, blob }));
+}
+
+/** Apply covers in one transaction. Stage metadata only after the current keys have been read;
+ * an IDB abort rolls it back. The modal prevents concurrent editing in the main window. */
+export async function mergeArtwork<T extends { rollback: () => void }>(
+	incoming: StoredArtwork[], policy: MergePolicy, stageMetadata: () => T
+): Promise<{ artwork: number; metadata: T }> {
+	await ensureIndex();
+	const db = await database();
+	return new Promise((resolve, reject) => {
+		const tx = db.transaction(STORE, 'readwrite');
+		const store = tx.objectStore(STORE);
+		let applied: StoredArtwork[] = [];
+		let staged: T | undefined;
+		let failure: unknown;
+		const keys = store.getAllKeys();
+		keys.onsuccess = () => {
+			try {
+				applied = selectedRecords(incoming, new Set(keys.result.filter(k => typeof k === 'string') as string[]), policy);
+				for (const { id, blob } of applied) store.put(blob, id);
+				staged = stageMetadata();
+			} catch (error) {
+				failure = error;
+				tx.abort();
+			}
+		};
+		tx.oncomplete = () => {
+			for (const { id } of applied) revisions.set(id, (revisions.get(id) ?? 0) + 1);
+			if (staged) resolve({ artwork: applied.length, metadata: staged });
+			else reject(new Error('Restore did not stage metadata'));
+		};
+		tx.onabort = () => {
+			try { staged?.rollback(); }
+			catch (error) { reject(new Error('Artwork restore failed and metadata rollback could not finish: ' + String(error))); return; }
+			reject(failure ?? tx.error ?? new Error('Artwork restore aborted'));
+		};
+		// Unhandled request errors abort the transaction; onabort performs the rollback.
+	});
 }
