@@ -80,3 +80,14 @@ No remote YouTube mutations occur in the metadata milestone. A change to the ori
   the destination is skipped by future syncs even with different metadata.
   Reports from before installing this change are not reconstructed automatically.
 - Desktop only; native runtime, signed-in operations and Android parity are pending.
+
+## Append-only matcher follow-up
+- Verify every returned song before choosing the best candidate; if no song qualifies,
+  try videos and (when different) the shorter normalized query. Keep up to six
+  candidates for review after ranking, rather than reducing the pool beforehand.
+- Reuse proven older matches only; unresolved results use a separate versioned cache
+  with a 24-hour retry interval. Existing per-playlist manual decisions remain intact.
+- Exact title and artist with an identical nonempty album can tolerate up to eight
+  seconds of duration difference for unqualified tracks; otherwise retain the
+  four-second limit. Recognize the standard YouTube " - Topic" suffix. Different
+  versions and artists still require manual review.

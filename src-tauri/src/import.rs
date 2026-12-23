@@ -537,6 +537,45 @@ async fn search(
     Ok(out)
 }
 
+/// Append-only needs a verified recording, not just a plausible search hit.
+fn append_answer(src: &SourceTrack, mut ranked: Vec<(f64, SongItem)>, edits: &MatchOverrides) -> Answer {
+    let verified = |song: &SongItem| same_recording(src, &comparison_song(song, edits));
+    ranked.retain(|(_, song)| !song.unavailable && !song.video_id.is_empty());
+    ranked.sort_by(|a, b| verified(&b.1).cmp(&verified(&a.1))
+        .then_with(|| b.0.total_cmp(&a.0)));
+    let tier = match ranked.first() {
+        Some((_, song)) if verified(song) => Tier::Matched,
+        Some((score, _)) if *score >= CHECK => Tier::Check,
+        _ => Tier::Missing,
+    };
+    ranked.truncate(6);
+    let candidates: Vec<_> = ranked.into_iter().map(|(_, song)| song).collect();
+    let pick = (tier != Tier::Missing).then(|| candidates[0].clone());
+    (tier, pick, candidates)
+}
+
+async fn search_append(
+    state: &AppState, gen: u64, src: &SourceTrack, edits: &MatchOverrides,
+) -> Result<Answer, Halt> {
+    let client = metadata_client(state).map_err(Halt::Failed)?;
+    let full = format!("{} {}", src.title, src.artists.first().map(String::as_str).unwrap_or(""));
+    let short = query(src);
+    let mut ranked = Vec::new();
+    let verified = |ranked: &[(f64, SongItem)]| ranked.iter()
+        .any(|(_, song)| same_recording(src, &comparison_song(song, edits)));
+    for q in [&full, &short] {
+        before_youtube(state, Some(gen), Ask::Search).await?;
+        let songs = state.it.search_songs(client, q, false).await.map_err(|e| halt_for(state, e))?;
+        rank(src, songs.items, &mut ranked);
+        if verified(&ranked) { break; }
+        before_youtube(state, Some(gen), Ask::Search).await?;
+        let videos = state.it.search_videos(client, q).await.map_err(|e| halt_for(state, e))?;
+        rank(src, videos.items, &mut ranked);
+        if verified(&ranked) || short == full { break; }
+    }
+    Ok(append_answer(src, ranked, edits))
+}
+
 // --- rows and the cache --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -597,13 +636,18 @@ fn classify(ranked: Vec<(f64, SongItem)>) -> (Tier, Option<SongItem>, Vec<SongIt
 
 /// A song YouTube Music didn't have a week ago may be there now.
 const MISSING_TTL: i64 = 7 * 86_400;
+const APPEND_CACHE_PREFIX: &str = "plus-append-v2:";
+const APPEND_UNRESOLVED_TTL: i64 = 86_400;
 
 type Answer = (Tier, Option<SongItem>, Vec<SongItem>);
 
 fn cached(state: &AppState, key: &str) -> Option<Answer> {
     let m = state.db.get_import_match(key)?;
     let tier = Tier::parse(&m.tier)?;
-    if tier == Tier::Missing && !m.manual && now_secs() - m.updated_at > MISSING_TTL {
+    let expiry = if key.starts_with(APPEND_CACHE_PREFIX) && tier != Tier::Matched {
+        Some(APPEND_UNRESOLVED_TTL)
+    } else if tier == Tier::Missing { Some(MISSING_TTL) } else { None };
+    if !m.manual && expiry.is_some_and(|ttl| now_secs() - m.updated_at > ttl) {
         return None;
     }
     let pick: Option<SongItem> = m.song_json.and_then(|j| serde_json::from_str(&j).ok());
@@ -1011,6 +1055,7 @@ pub fn start(state: &Arc<AppState>, picked: Vec<usize>) -> Result<Snapshot, Stri
 
 async fn run_matching(state: Arc<AppState>, gen: u64) {
     let target = with_job(gen, |j| j.update_of.clone()).flatten();
+    let append_only = target.as_ref().is_some_and(|pid| source(&state, pid).is_some_and(|s| s.add_only));
     let manual = target.as_ref().and_then(|pid| source(&state, pid).filter(|s| s.add_only)
         .and_then(|s| read_gaps(&state, pid, &s))).map(|r| r.manual).unwrap_or_default();
     let existing = if let Some(pid) = target.filter(|p| source(&state, p).is_some_and(|s| s.add_only)) {
@@ -1048,11 +1093,21 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
             with_job(gen, |j| j.resolve(i, (Tier::Matched, Some(raw.clone()), Vec::new())));
             continue;
         }
-        match cached(&state, &key) {
+        let cache_key = if append_only { format!("{APPEND_CACHE_PREFIX}{key}") } else { key.clone() };
+        let answer = cached(&state, &cache_key).filter(|(tier, pick, _)| {
+            !append_only || *tier != Tier::Matched || pick.as_ref()
+                .is_some_and(|song| same_recording(&track, &comparison_song(song, &overrides)))
+        }).or_else(|| {
+            // Reuse a previous proven match, not a stale failed or loosely ranked answer.
+            if !append_only { return None; }
+            cached(&state, &key).filter(|(tier, pick, _)| *tier == Tier::Matched && pick.as_ref()
+                .is_some_and(|song| same_recording(&track, &comparison_song(song, &overrides))))
+        });
+        match answer {
             Some(answer) => {
                 with_job(gen, |j| j.resolve(i, answer));
             }
-            None => network.push((i, key, track)),
+            None => network.push((i, cache_key, track)),
         }
     }
     drop(by_title);
@@ -1062,10 +1117,14 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
 
     let mut failures = 0;
     for (i, key, track) in network {
-        match search(&state, Some(gen), &track).await {
-            Ok(ranked) => {
+        let result = if append_only {
+            search_append(&state, gen, &track, &overrides).await
+        } else {
+            search(&state, Some(gen), &track).await.map(classify)
+        };
+        match result {
+            Ok(answer) => {
                 failures = 0;
-                let answer = classify(ranked);
                 remember(&state, &key, &answer, false);
                 with_job(gen, |j| j.resolve(i, answer));
             }
@@ -1940,23 +1999,34 @@ fn same_recording(src: &SourceTrack, candidate: &SongItem) -> bool {
     let Some(ms) = src.duration_ms.filter(|ms| *ms > 0) else { return false; };
     let Some(seconds) = finite_duration(candidate.duration.as_deref()) else { return false; };
     let off = (ms as f64 / 1000.0 - seconds).abs();
-    if off > 4.0 { return false; }
+    if off > 8.0 { return false; }
     let Some(first) = src.artists.first() else { return false; };
     let primary = norm(first);
     if primary.is_empty() { return false; }
     let (b, prefix) = title_and_prefix(src, candidate);
     let a = comparison_title(&src.title);
     if a.is_empty() || b.is_empty() { return false; }
-    let primary_ok = prefix || norm(&candidate.artists) == primary
-        || candidate.artist_runs.iter().any(|r| norm(&r.text) == primary)
-        || candidate.artists.split([',', '&', '•', '·']).any(|a| norm(a) == primary);
+    let artist_matches = |name: &str| {
+        let n = norm(name);
+        n == primary || (n.strip_suffix(" topic") == Some(primary.as_str())
+            && name.trim_end().ends_with(" - Topic"))
+    };
+    let primary_ok = prefix || artist_matches(&candidate.artists)
+        || candidate.artist_runs.iter().any(|r| artist_matches(&r.text))
+        || candidate.artists.split([',', '&', '•', '·']).any(artist_matches);
     // On collaborations, all named credits must be accounted for. A prefix can supply the
     // main artist for a third-party upload, but never silently guess the other artists.
     if !primary_ok || (src.artists.len() > 1 && artist_score(&src.artists, candidate) < 0.99) { return false; }
     let av = versions(&a);
     let bv = versions(&b);
     if av != bv { return false; }
-    if a == b { return true; }
+    if a == b {
+        let album_exact = match (src.album.as_deref(), candidate.album.as_deref()) {
+            (Some(x), Some(y)) => !norm(x).is_empty() && norm(x) == norm(y),
+            _ => false,
+        };
+        return off <= 4.0 || (album_exact && !prefix && av.is_empty());
+    }
     // Distinct numbered parts and explicitly named pressings cannot be a fuzzy title match.
     let digits = |s: &str| s.split_whitespace().filter(|w| w.chars().any(|c| c.is_numeric())).map(str::to_owned).collect::<Vec<_>>();
     if digits(&a) != digits(&b) { return false; }
@@ -1983,7 +2053,7 @@ fn duration_index(songs: &[SongItem]) -> HashMap<i64, Vec<&SongItem>> {
 
 fn existing_recording<'a>(track: &SourceTrack, index: &HashMap<i64, Vec<&'a SongItem>>) -> Option<&'a SongItem> {
     let second = (track.duration_ms? / 1000) as i64;
-    (second.saturating_sub(4)..=second.saturating_add(4)).filter_map(|s| index.get(&s))
+    (second.saturating_sub(8)..=second.saturating_add(8)).filter_map(|s| index.get(&s))
         .flat_map(|rows| rows.iter().copied()).find(|r| same_recording(track, r))
 }
 
@@ -2558,6 +2628,20 @@ mod tests {
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         let (tier, pick, _) = classify(ranked);
         (tier, pick.map(|p| p.video_id))
+    }
+
+    #[test]
+    fn append_search_prefers_verified_cyrillic_recording_over_higher_score() {
+        let track = src("Наше лето", &["Валентин Стрыкало"], Some("Смирись и расслабься"), Some(180));
+        let bad = song("bad", "Наше лето (Live)", "Валентин Стрыкало", None, "3:00");
+        let right = song("right", "Наше лето", "Валентин Стрыкало - Topic", Some("Смирись и расслабься"), "3:06");
+        let answer = append_answer(&track, vec![(0.99,bad.clone()),(0.65,right)], &HashMap::new());
+        assert_eq!(answer.0, Tier::Matched);
+        assert_eq!(answer.1.unwrap().video_id, "right");
+        let answer = append_answer(&track, vec![(0.99,bad)], &HashMap::new());
+        assert_eq!(answer.0, Tier::Check);
+        assert!(!same_recording(&track, &song("other", "Наше лето", "Валентин Стрыкало", None, "3:06")));
+        assert!(!same_recording(&track, &song("other", "Наше лето", "Other Artist", Some("Смирись и расслабься"), "3:00")));
     }
 
     #[test]
