@@ -1232,6 +1232,10 @@ export const importReadFile = async (file: File) =>
 /** Upload explicit file bytes from a user drop/chooser, never a path or remote URL. */
 export const uploadMusicBytes = (fileName: string, bytes: Uint8Array) =>
 	invoke<void>('upload_music_file', bytes, { headers: { 'x-file-name': encodeURIComponent(fileName) } });
+/** Authorized direct audio URL: backend downloads and tags a temporary copy before upload. */
+export type RepairTags = { title: string; artist: string; album: string; year: string };
+export const uploadMusicUrl = (url: string, tags: RepairTags, authorized: boolean) =>
+	invoke<number>('upload_music_url', { url, tags, authorized });
 /** `lists` are indices into the last preview. */
 export const importStart = (lists: number[]) => invoke<ImportSnapshot>('import_start', { lists });
 export const importStatus = () => invoke<ImportSnapshot | null>('import_status');

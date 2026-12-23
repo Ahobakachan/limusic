@@ -2,9 +2,10 @@
 	import { untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
-	import { searchCards, type BrowseItem, type SongItem } from '$lib/api';
+	import { searchCards, search, type BrowseItem, type SongItem } from '$lib/api';
 	import { t } from '$lib/i18n.svelte';
-	import { useTrackArtwork, saveTrackArtwork, removeTrackArtwork } from '$lib/track-artwork.svelte';
+	import { useTrackArtwork, saveTrackArtwork, saveCatalogArtwork, removeTrackArtwork } from '$lib/track-artwork.svelte';
+	import { collectCovers, type CoverCandidate } from '$lib/cover-search';
 	import { thumb } from '$lib/thumb';
 	import { matchingArtists, creditsFromDisplay, displayTrack } from '$lib/track-metadata';
 	import { displayedSong, saveOverride, trackOverride, metadataEditor } from '$lib/track-metadata.svelte';
@@ -27,6 +28,33 @@
 	const artwork = useTrackArtwork(() => song.video_id);
 	let coverBusy = $state(false);
 	let coverSaved = $state(false);
+	let covers = $state<CoverCandidate[]>([]);
+	let coverSearch = $state(false);
+	let coverSearched = $state(false);
+	let pickedCover = $state<CoverCandidate | null>(null);
+	let coverQuery = $state('');
+	function defaultCoverQuery() { return [credits.map(c => c.text.trim()).filter(Boolean).join(' '), album.trim() || title.trim()].filter(Boolean).join(' '); }
+	async function findCovers() {
+		const q = coverQuery.trim() || defaultCoverQuery();
+		if (!q || coverSearch || coverBusy) return;
+		coverQuery = q; coverSearch = true; coverSearched = false; covers = []; pickedCover = null; error = '';
+		try {
+			const [albums, songs] = await Promise.allSettled([searchCards(q, 'albums'), search(q, false)]);
+			if (albums.status === 'rejected' && songs.status === 'rejected') throw songs.reason;
+			covers = collectCovers(albums.status === 'fulfilled' ? albums.value : [], songs.status === 'fulfilled' ? songs.value : []);
+			coverSearched = true;
+		} catch (e) { error = String(e); }
+		finally { coverSearch = false; }
+	}
+	async function acceptCover() {
+		if (!pickedCover || coverBusy) return;
+		coverBusy = true; coverSaved = false; error = '';
+		try {
+			await saveCatalogArtwork(song.video_id, pickedCover.url);
+			coverSaved = true; pickedCover = null; covers = []; coverSearched = false;
+		} catch(e) { error = String(e); }
+		finally { coverBusy = false; }
+	}
 	async function changeCover(file?: File) {
 		coverBusy = true; coverSaved = false; error = '';
 		try {
@@ -37,7 +65,7 @@
 		finally { coverBusy = false; }
 	}
 
-	function close() { metadataEditor.song = null; }
+	function close() { if (!coverBusy) metadataEditor.song = null; }
 	function clearSearch() {
 		generation++; searchKey = null; searching = false; searched = false; candidates = [];
 	}
@@ -78,7 +106,7 @@
 			<Dialog.Title>{t('plus_metadata.edit')}</Dialog.Title>
 			<Dialog.Description>{t('plus_metadata.local_only')}</Dialog.Description>
 		</Dialog.Header>
-		<form class="flex flex-col gap-3" onsubmit={(e) => { e.preventDefault(); if (title.trim()) save(); }}>
+		<form class="flex flex-col gap-3" onsubmit={(e) => { e.preventDefault(); if (title.trim() && !coverBusy) save(); }}>
 			<div class="flex items-center gap-3">
 				{#if artwork.url || song.thumbnail}
 					<img src={artwork.url ?? thumb(song.thumbnail, 120)} alt="" class="size-20 rounded-md object-cover" />
@@ -98,6 +126,26 @@
 					<p class="text-xs text-muted-foreground">{coverBusy ? t('common.loading') : coverSaved ? t('plus_metadata.cover_saved') : t('plus_metadata.cover_hint')}</p>
 				</div>
 			</div>
+			<div class="flex flex-wrap gap-2">
+				<input class="min-w-0 flex-1 rounded border bg-background px-2 py-1 text-sm" bind:value={coverQuery}
+					placeholder={defaultCoverQuery()} aria-label={t('plus_metadata.cover_query')} disabled={coverSearch || coverBusy} />
+				<Button type="button" variant="outline" size="sm" disabled={coverSearch || coverBusy} onclick={findCovers}>
+					{coverSearch ? t('common.loading') : t('plus_metadata.find_cover')}
+				</Button>
+			</div>
+			{#if covers.length}
+				<div class="grid max-h-60 grid-cols-3 gap-2 overflow-y-auto rounded border p-2">
+					{#each covers as cover (cover.url)}
+						<button type="button" aria-pressed={pickedCover?.url === cover.url} disabled={coverBusy}
+							class="min-w-0 rounded p-1 text-left hover:bg-muted {pickedCover?.url === cover.url ? 'ring-2 ring-primary' : ''}" onclick={() => pickedCover = cover}>
+							<img src={thumb(cover.url, 200)} alt="" class="aspect-square w-full rounded object-cover"/>
+							<span class="block truncate text-xs">{cover.title}</span>
+							<span class="block truncate text-xs text-muted-foreground">{cover.subtitle}</span>
+						</button>
+					{/each}
+				</div>
+				<Button type="button" variant="outline" disabled={!pickedCover || coverBusy} onclick={acceptCover}>{t('plus_metadata.accept_cover')}</Button>
+			{:else if coverSearched}<p class="text-xs text-muted-foreground">{t('common.no_matches')}</p>{/if}
 			<label class="text-sm font-medium">
 				{t('plus_metadata.title')}
 				<input class="mt-1 w-full rounded-md border bg-background px-3 py-2" bind:value={title} required maxlength="500" />
@@ -154,10 +202,10 @@
 			{#if error}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
 			<Dialog.Footer>
 				{#if trackOverride(song.video_id)}
-					<Button type="button" variant="outline" onclick={() => save(true)}>{t('plus_metadata.reset')}</Button>
+					<Button type="button" variant="outline" disabled={coverBusy} onclick={() => save(true)}>{t('plus_metadata.reset')}</Button>
 				{/if}
 				<Button type="button" variant="ghost" onclick={close}>{t('common.cancel')}</Button>
-				<Button type="submit" disabled={!title.trim()}>{t('common.save')}</Button>
+				<Button type="submit" disabled={!title.trim() || coverBusy}>{t('common.save')}</Button>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>

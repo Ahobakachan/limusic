@@ -10,12 +10,16 @@
 	import { thumb } from '$lib/thumb';
 	import { t } from '$lib/i18n.svelte';
 	import { auth } from '$lib/player.svelte';
-	import { openMusicUpload } from '$lib/music-upload.svelte';
+	import RepairUploadPanel from '$lib/components/RepairUploadPanel.svelte';
 
 	let { original, onClose, replace, busy }: {
 		original: SongItem; onClose: () => void;
 		replace: (candidate: SongItem) => Promise<void>; busy: boolean;
 	} = $props();
+	let displayOriginal = $derived(displayedSong(original));
+	let showUpload = $state(false);
+	let uploading = $state(false);
+	let locked = $derived(busy || uploading);
 	let query = $state('');
 	let results = $state<SongItem[]>([]);
 	let selected = $state<SongItem | null>(null);
@@ -34,7 +38,7 @@
 		return () => { generation++; };
 	});
 	async function loadUploads(more = false) {
-		if (busy || loading || !auth.account?.signedIn) return;
+		if (locked || loading || !auth.account?.signedIn) return;
 		const g = ++generation, epoch = auth.epoch;
 		source = 'uploads'; loading = true; error = ''; selected = null;
 		if (!more) { uploadRows = []; results = []; continuation = undefined; seenTokens.clear(); }
@@ -53,7 +57,7 @@
 	}
 	async function search() {
 		const q = query.trim();
-		if (!q || busy) return;
+		if (!q || locked) return;
 		const g = ++generation;
 		source = 'catalog'; error = ''; loading = true; selected = null; results = [];
 		try {
@@ -67,29 +71,30 @@
 		finally { if (g === generation) loading=false; }
 	}
 	async function confirm() {
-		if (selected && !busy) {
+		if (selected && !locked) {
 			try { await replace(selected); }
 			catch(e) { error=String(e); }
 		}
 	}
 </script>
-<Dialog.Root open onOpenChange={open => { if (!open && !busy) onClose(); }}>
+<Dialog.Root open onOpenChange={open => { if (!open && !locked) onClose(); }}>
 	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
 		<Dialog.Header>
 			<Dialog.Title>{t('plus_repair.find')}</Dialog.Title>
 			<Dialog.Description>{t('plus_repair.choose')} — {original.artists} — {original.title}</Dialog.Description>
 		</Dialog.Header>
-		<RepairPreview {original} candidate={selected} disabled={busy} />
+		<RepairPreview {original} candidate={selected} disabled={locked} />
 		<form class="flex gap-2" onsubmit={e => { e.preventDefault(); void search(); }}>
-			<input aria-label={t('plus_repair.find')} class="min-w-0 flex-1 rounded border bg-background px-3 py-2" bind:value={query} disabled={busy}/>
-			<Button type="submit" disabled={busy || loading || !query.trim()}>{t('plus_repair.search')}</Button>
+			<input aria-label={t('plus_repair.find')} class="min-w-0 flex-1 rounded border bg-background px-3 py-2" bind:value={query} disabled={locked}/>
+			<Button type="submit" disabled={locked || loading || !query.trim()}>{t('plus_repair.search')}</Button>
 		</form>
 		{#if auth.account?.signedIn}
 			<div class="flex flex-wrap gap-2">
-				<Button size="sm" variant="outline" disabled={busy || loading} onclick={() => loadUploads()}>{t('plus_repair.my_uploads')}</Button>
-				<Button size="sm" variant="outline" disabled={busy} onclick={() => openMusicUpload()}>{t('plus_upload.title')}</Button>
-				<Button size="sm" variant="ghost" disabled={busy} onclick={() => api.openExternal('https://music.youtube.com/').catch(e => error=String(e))}>{t('plus_repair.upload_web')}</Button>
+				<Button size="sm" variant="outline" disabled={locked || loading} onclick={() => loadUploads()}>{t('plus_repair.my_uploads')}</Button>
+				<Button size="sm" variant="outline" disabled={locked} onclick={() => showUpload = !showUpload}>{t('plus_upload.title')}</Button>
+				<Button size="sm" variant="ghost" disabled={locked} onclick={() => api.openExternal('https://music.youtube.com/').catch(e => error=String(e))}>{t('plus_repair.upload_web')}</Button>
 			</div>
+			{#if showUpload}<RepairUploadPanel initialTags={{title:displayOriginal.title,artist:displayOriginal.artists,album:displayOriginal.album ?? "",year:displayOriginal.year ?? ""}} bind:uploading onAccepted={() => { void loadUploads(); }}/>{/if}
 			{#if source === 'uploads'}<p class="text-xs text-muted-foreground">{t('plus_repair.upload_web_hint')}</p>{/if}
 		{/if}
 		{#if loading}<p role="status">{t('common.loading')}</p>{/if}
@@ -98,7 +103,7 @@
 		<div class="max-h-[48vh] space-y-1 overflow-y-auto">
 			{#each results as candidate (candidate.video_id)}
 				<button class="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-accent/20 {selected?.video_id === candidate.video_id ? 'bg-primary/15 ring-1 ring-primary' : ''}"
-					aria-pressed={selected?.video_id === candidate.video_id} disabled={busy} onclick={() => selected=candidate}>
+					aria-pressed={selected?.video_id === candidate.video_id} disabled={locked} onclick={() => selected=candidate}>
 					{#if candidate.thumbnail}<img src={thumb(candidate.thumbnail,96)} alt="" class="size-10 rounded object-cover"/>{/if}
 					<div class="min-w-0 flex-1"><div class="truncate">{candidate.title}</div><div class="truncate text-sm text-muted-foreground">{candidate.artists}</div></div>
 					<span class="text-xs text-muted-foreground">{candidate.duration ?? ''}</span>
@@ -106,12 +111,12 @@
 			{/each}
 		</div>
 		{#if source === 'uploads' && continuation}
-			<Button variant="outline" size="sm" disabled={loading || busy} onclick={() => loadUploads(true)}>{t('plus_repair.uploads_more')}</Button>
+			<Button variant="outline" size="sm" disabled={loading || locked} onclick={() => loadUploads(true)}>{t('plus_repair.uploads_more')}</Button>
 		{/if}
 		<p class="text-xs text-muted-foreground">{t('plus_repair.safe_replace')}</p>
 		<Dialog.Footer>
-			<Button variant="outline" onclick={onClose} disabled={busy}>{t('common.close')}</Button>
-			<Button onclick={confirm} disabled={!selected || busy}>{busy ? t('selection.move_saving') : t('plus_repair.replace')}</Button>
+			<Button variant="outline" onclick={onClose} disabled={locked}>{t('common.close')}</Button>
+			<Button onclick={confirm} disabled={!selected || locked}>{busy ? t('selection.move_saving') : t('plus_repair.replace')}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

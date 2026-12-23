@@ -1,5 +1,9 @@
 {
 	"plus_upload": {
+		"local_file": "Local file",
+		"external_url": "Direct audio URL",
+		"authorized": "I have permission to download and upload this recording.",
+		"external_hint": "MP3, FLAC, M4A or OGG at a public HTTPS URL. Tags are written to a temporary copy. Once processed, select the recording in My uploads to replace it.",
 		"title": "Upload music",
 		"description": "Send files to your private YouTube Music library. Confirm the account:",
 		"drop": "Drop audio anywhere in Limusic Plus or select files here.",
@@ -77,6 +81,9 @@
 		"lyrics_hint": "Plain text for the lyrics panel on this device. Leave empty to use normal providers.",
 		"add_artist": "Add artist",
 		"use_original": "Use original",
+		"find_cover": "Find cover",
+		"accept_cover": "Apply selected cover",
+		"cover_query": "Search artwork by artist, album or track",
 		"cover": "Cover artwork",
 		"reset_cover": "Remove custom cover",
 		"cover_saved": "Cover change saved on this device.",

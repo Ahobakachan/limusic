@@ -2,6 +2,8 @@
 // Only mounted views receive object URLs; each one revokes its URL when it changes/unmounts.
 import { browser } from '$app/environment';
 import { SvelteMap } from 'svelte/reactivity';
+import { catalogCoverUrl } from './cover-search';
+import { thumb } from './thumb';
 
 const STORE = 'covers';
 let dbPromise: Promise<IDBDatabase> | undefined;
@@ -106,4 +108,34 @@ export async function saveTrackArtwork(id: string, file: File) {
 			canvas.toBlob(b => b ? resolve(b) : reject(new Error('Could not encode artwork.')), 'image/jpeg', 0.88));
 		await change(id, blob);
 	} finally { bitmap.close(); }
+}
+
+/** Fetch only a catalog image, without credentials or unvalidated redirects. Save actual bytes. */
+export async function saveCatalogArtwork(id: string, value: string) {
+	const url = catalogCoverUrl(value);
+	if (!url) throw new Error('Unsupported artwork source.');
+	const sized = catalogCoverUrl(thumb(url, 720)) ?? url;
+	async function download(source: string) {
+		const response = await fetch(source, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(20000) });
+		if (!response.ok || !response.body) throw new Error('Artwork download failed.');
+		const type = response.headers.get('content-type')?.split(';')[0] ?? '';
+		if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new Error('Unsupported artwork format.');
+		const reader = response.body.getReader();
+		const chunks: Uint8Array<ArrayBuffer>[] = [];
+		let size = 0;
+		try {
+			while (true) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				size += value.byteLength;
+				if (size > 20 * 1024 * 1024) throw new Error('Artwork is too large.');
+				chunks.push(new Uint8Array(value));
+			}
+		} finally { await reader.cancel().catch(() => {}); }
+		return new File(chunks, 'cover', { type });
+	}
+	let file: File;
+	try { file = await download(sized); }
+	catch (e) { if (sized === url) throw e; file = await download(url); }
+	await saveTrackArtwork(id, file);
 }

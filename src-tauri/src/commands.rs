@@ -2835,12 +2835,27 @@ pub async fn import_read_file(
     crate::import::read_file(bytes, &name)
 }
 
+static MUSIC_UPLOAD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Download and retag only an explicitly approved direct audio link. Do not remove anything
+/// from the playlist: the upload acknowledgement does not identify a playable library item.
+#[tauri::command]
+pub async fn upload_music_url(state: St<'_>, url: String, tags: crate::repair_audio::RepairTags, authorized: bool) -> Result<u64, String> {
+    if !authorized { return Err("Confirm your right to download and upload this audio.".into()); }
+    let _guard = MUSIC_UPLOAD_LOCK.try_lock().map_err(|_| "Another music upload is active.".to_owned())?;
+    let identity = state.it.comments_identity().ok_or("Sign in to YouTube Music first.")?;
+    let (name, bytes, duration) = crate::repair_audio::download(url, tags).await?;
+    if state.it.comments_identity().as_ref() != Some(&identity) { return Err("Account changed before upload.".into()); }
+    let client = metadata_client(&state)?;
+    state.it.upload_music(client, &name, bytes).await.map_err(|e| e.to_string())?;
+    Ok(duration)
+}
+
 /// An explicitly approved audio file, supplied by the file picker or HTML5 drop. The original
 /// is never edited. Limit each request and serialize transfers; do not retry an uncertain upload.
 #[tauri::command]
 pub async fn upload_music_file(state: St<'_>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    static UPLOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = UPLOAD.try_lock().map_err(|_| "Another music upload is active.".to_owned())?;
+    let _guard = MUSIC_UPLOAD_LOCK.try_lock().map_err(|_| "Another music upload is active.".to_owned())?;
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("unreadable".into()); };
     let name = request.headers().get("x-file-name").and_then(|v| v.to_str().ok())
         .and_then(|v| urlencoding::decode(v).ok()).map(|v| v.into_owned()).unwrap_or_default();

@@ -15,6 +15,7 @@ mod discord;
 mod hotkeys;
 mod http;
 mod import;
+mod repair_audio;
 #[cfg(target_os = "linux")]
 mod inhibit;
 #[cfg(windows)]
@@ -1764,6 +1765,7 @@ pub fn run() {
             commands::import_read,
             commands::import_read_file,
             commands::upload_music_file,
+            commands::upload_music_url,
             commands::import_start,
             commands::import_status,
             commands::import_rows,

@@ -8,7 +8,7 @@
 	import { t } from '$lib/i18n.svelte';
 	import { importError } from '$lib/import.svelte';
 	import { parseYtLink } from '$lib/ytlink';
-	import { openMusicUpload } from '$lib/music-upload.svelte';
+	import RepairUploadPanel from '$lib/components/RepairUploadPanel.svelte';
 	import { displayedSong } from '$lib/track-metadata.svelte';
 	let { playlistId, onClose }: {playlistId:string; onClose:(changed:boolean)=>void} = $props();
 	const epoch = untrack(() => auth.epoch);
@@ -20,6 +20,9 @@
 	let candidate = $state<api.SongItem | null>(null);
 	let loading = $state(false);
 	let saving = $state(false);
+	let uploading = $state(false);
+	let showUpload = $state(false);
+	let locked = $derived(saving || uploading);
 	let error = $state('');
 	let changed = false;
 	let generation = 0;
@@ -33,7 +36,7 @@
 		return items.filter(s=>!!s.video_id && !s.unavailable && !seen.has(s.video_id) && !!seen.add(s.video_id));
 	}
 	function select(row: api.ImportGap) {
-		generation++; loading=false; active=row; candidate=null; error=''; uploadMode=false; uploadToken=undefined;
+		generation++; loading=false; showUpload=false; active=row; candidate=null; error=''; uploadMode=false; uploadToken=undefined;
 		query=[row.artists,row.title].filter(Boolean).join(' ');
 		results=dedup([...(row.pick?[row.pick]:[]),...row.candidates]);
 	}
@@ -48,7 +51,7 @@
 	}
 	onMount(()=>{void reload(); return ()=>{generation++;};});
 	async function search() {
-		if (!query.trim() || saving || !current()) return;
+		if (!query.trim() || locked || !current()) return;
 		const g=++generation; error=''; loading=true; candidate=null; uploadMode=false; uploadToken=undefined;
 		try {
 			const url=parseYtLink(query.trim());
@@ -58,7 +61,7 @@
 		finally{if(g===generation)loading=false;}
 	}
 	async function uploads(more=false) {
-		if(saving || loading || !current()) return;
+		if(locked || loading || !current()) return;
 		const g=++generation; loading=true; error=''; candidate=null; uploadMode=true;
 		if(!more){results=[]; uploadToken=undefined;seenTokens.clear();}
 		try {
@@ -73,7 +76,7 @@
 		finally{if(g===generation)loading=false;}
 	}
 	async function resolve() {
-		if(!active || !candidate || saving || !current())return;
+		if(!active || !candidate || locked || !current())return;
 		const key=active.key, choice=candidate;
 		saving=true;error='';
 		try{
@@ -86,7 +89,7 @@
 		}catch(e){error=importError(e);}
 		finally{saving=false;}
 	}
-	function close(){if(!saving){generation++;onClose(changed);}}
+	function close(){if(!locked){generation++;onClose(changed);}}
 </script>
 
 <Dialog.Root open onOpenChange={open=>{if(!open)close();}}>
@@ -103,42 +106,43 @@
 			<div class="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
 				<div class="max-h-[55vh] overflow-y-auto rounded-md border p-1">
 					{#each rows as row (row.key)}
-						<button class="block w-full rounded-md p-2 text-left {row.key===active.key?'bg-primary/15':'hover:bg-muted'}" disabled={saving} onclick={()=>select(row)}>
+						<button class="block w-full rounded-md p-2 text-left {row.key===active.key?'bg-primary/15':'hover:bg-muted'}" disabled={locked} onclick={()=>select(row)}>
 							<div class="truncate text-sm font-medium">{row.title}</div>
 							<div class="truncate text-xs text-muted-foreground">{[row.artists,row.album,duration(row.durationMs)].filter(Boolean).join(' · ')}</div>
 						</button>
 					{/each}
 				</div>
 				<div class="min-w-0 space-y-3">
-					{#key active.key}<RepairPreview {candidate} disabled={saving || !current()}/>{/key}
+					{#key active.key}<RepairPreview {candidate} disabled={locked || !current()}/>{/key}
 					<form class="flex gap-2" onsubmit={e=>{e.preventDefault();void search();}}>
-						<input class="min-w-0 flex-1 rounded border bg-background px-2 py-2 text-sm" bind:value={query} aria-label={t('import.search_ytm')} disabled={saving}/>
-						<Button type="submit" disabled={saving || loading || !query.trim()}>{t('plus_repair.search')}</Button>
+						<input class="min-w-0 flex-1 rounded border bg-background px-2 py-2 text-sm" bind:value={query} aria-label={t('import.search_ytm')} disabled={locked}/>
+						<Button type="submit" disabled={locked || loading || !query.trim()}>{t('plus_repair.search')}</Button>
 					</form>
 					{#if auth.account?.signedIn}
 						<div class="flex gap-2 flex-wrap">
-							<Button size="sm" variant="outline" disabled={saving || loading} onclick={()=>uploads()}>{t('plus_repair.my_uploads')}</Button>
-							<Button size="sm" variant="outline" disabled={saving} onclick={()=>openMusicUpload()}>{t('plus_upload.title')}</Button>
+							<Button size="sm" variant="outline" disabled={locked || loading} onclick={()=>uploads()}>{t('plus_repair.my_uploads')}</Button>
+							<Button size="sm" variant="outline" disabled={locked} onclick={()=>showUpload = !showUpload}>{t('plus_upload.title')}</Button>
 						</div>
+					{#if showUpload}<RepairUploadPanel initialTags={{title:active.title,artist:active.artists,album:active.album ?? "",year:""}} bind:uploading onAccepted={() => { void uploads(); }}/>{/if}
 					{/if}
 					{#if loading}<p class="text-sm">{t('common.loading')}</p>{/if}
 					<div class="max-h-[30vh] overflow-y-auto rounded-md border p-1">
 						{#each results as song (song.video_id)}
 							{@const display=displayedSong(song)}
-							<button class="block w-full rounded-md p-2 text-left {candidate?.video_id===song.video_id?'bg-primary/15':'hover:bg-muted'}" disabled={saving} onclick={()=>candidate=song}>
+							<button class="block w-full rounded-md p-2 text-left {candidate?.video_id===song.video_id?'bg-primary/15':'hover:bg-muted'}" disabled={locked} onclick={()=>candidate=song}>
 								<div class="truncate text-sm font-medium">{display.title}</div>
 								<div class="truncate text-xs text-muted-foreground">{[display.artists,display.album,song.duration].filter(Boolean).join(' · ')}</div>
 							</button>
 						{:else}<p class="p-2 text-sm text-muted-foreground">{t('import.no_candidates')}</p>{/each}
-						{#if uploadMode && uploadToken}<Button size="sm" variant="ghost" disabled={saving || loading} onclick={()=>uploads(true)}>{t('plus_repair.uploads_more')}</Button>{/if}
+						{#if uploadMode && uploadToken}<Button size="sm" variant="ghost" disabled={locked || loading} onclick={()=>uploads(true)}>{t('plus_repair.uploads_more')}</Button>{/if}
 					</div>
-					<Button onclick={resolve} disabled={saving || loading || !candidate || !current()}>{saving?t('common.loading'):t('import.gap_add')}</Button>
+					<Button onclick={resolve} disabled={locked || loading || !candidate || !current()}>{saving?t('common.loading'):t('import.gap_add')}</Button>
 				</div>
 			</div>
 		{/if}
 		{#if error}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
 		<Dialog.Footer>
-			<Button variant="outline" disabled={saving} onclick={close}>{t('common.close')}</Button>
+			<Button variant="outline" disabled={locked} onclick={close}>{t('common.close')}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
