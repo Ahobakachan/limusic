@@ -50,7 +50,7 @@
 		playback
 	} from '$lib/player.svelte';
 	import { asSong } from '$lib/browse';
-	import { mergeVideoResults } from '$lib/search-results';
+	import { mergeVideoResults, rankSongs, bestSearchTop } from '$lib/search-results';
 	import { appIcon } from '$lib/appicon.svelte';
 	import { thumb } from '$lib/thumb';
 	import { currentLocale, t } from '$lib/i18n.svelte';
@@ -106,10 +106,10 @@
 			]);
 			if (latest !== q) return; // a newer search superseded this one
 			res = fresh;
-			songs = freshSongs;
-			videos = mergeVideoResults(freshVideos, fresh, asSong);
+			songs = rankSongs(freshSongs, q);
+			videos = rankSongs(mergeVideoResults(freshVideos, fresh, asSong), q);
 			searched = q;
-			putCached(key, { res: fresh, songs: freshSongs, videos });
+			putCached(key, { res: fresh, songs, videos });
 		} catch (e) {
 			if (latest !== q) return;
 			if (!hit) error = String(e);
@@ -310,7 +310,7 @@
 
 	// --- Results ----------------------------------------------------------------------------------
 	const songRows = $derived(songs.length ? songs : (res?.songs ?? []).filter((item) => !item.isVideo).map(asSong));
-	const top = $derived(res?.top[0]);
+	const top = $derived(res && bestSearchTop(res, songs, videos, searched));
 	// On "All", Songs shares the row with the top result, and five rows is about its height.
 	const songList = $derived(cat === 'songs' ? songRows : songRows.slice(0, 5));
 	const videoList = $derived(cat === 'videos' ? videos : videos.slice(0, 4));
@@ -521,7 +521,7 @@
 						{#if top}
 							<section class="min-w-0">
 								<SectionHeading title={t('common.top_result')} icon={SparklesIcon} />
-								<TopResult item={top} related={res.top.slice(1)} />
+								<TopResult item={top} related={res.top.filter(item => item.id !== top.id)} />
 							</section>
 						{/if}
 						{#if songList.length}

@@ -24,6 +24,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import * as Tooltip from '$lib/components/ui/tooltip';
+	import LibraryTrackSearch from '$lib/components/LibraryTrackSearch.svelte';
 	import LibrarySongs from '$lib/components/LibrarySongs.svelte';
 	import LocalMusic from '$lib/components/LocalMusic.svelte';
 	import MediaCard from '$lib/components/MediaCard.svelte';
@@ -225,6 +226,7 @@
 	<!-- The tabs always render: Local music needs neither an account nor a connection. -->
 	<Tabs.Root bind:value={tab}>
 		<Tabs.List class="mb-4">
+			<Tabs.Trigger value="track-search">{t('plus_library.title')}</Tabs.Trigger>
 			<Tabs.Trigger value="all">
 				<HugeiconsIcon icon={SquareStackIcon} class="h-4 w-4" /> {t('common.all')}
 			</Tabs.Trigger>
@@ -319,8 +321,9 @@
 				{/if}
 			{/if}
 		</Tabs.Content>
+		<Tabs.Content value="track-search">{#if tab === 'track-search'}<LibraryTrackSearch />{/if}</Tabs.Content>
 		<Tabs.Content value="local">{#if tab === 'local'}<LocalMusic />{/if}</Tabs.Content>
-		{#if tab === 'local' || tab === 'songs' || tab === 'uploads'}
+		{#if tab === 'track-search' || tab === 'local' || tab === 'songs' || tab === 'uploads'}
 			<!-- nothing else: the grid states below have no bearing on these three -->
 		{:else if loading}
 			<div class="card-grid">

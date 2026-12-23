@@ -1,4 +1,15 @@
 {
+	"plus_library": {
+		"title": "Search tracks",
+		"placeholder": "Title, artist or album",
+		"scan": "Search library",
+		"refresh": "Rescan library",
+		"liked": "Liked music",
+		"scanning": "Searching · {count} matches · {scanned} lists scanned",
+		"results": "{count} matches · {scanned} lists scanned",
+		"partial": "Incomplete search ({count} interrupted or failed sources)",
+		"hint": "Search saved playlists, liked songs, albums, uploads and local files. The first scan may take a while."
+	},
 	"plus_backup": {
 		"title": "Track metadata and artwork backup",
 		"hint": "Export or merge your private track edits and cover images.",
@@ -82,6 +93,8 @@
 		"find": "Find replacement"
 	},
 	"plus_metadata": {
+		"google_images": "Google Images",
+		"google_paste": "Opens your browser. Copy an image, then return here and paste it (Ctrl+V), or save the file.",
 		"batch_edit": "Batch edit metadata",
 		"batch_hint": "Only checked fields change. Edits are local; covers, lyrics and source files stay intact. Multiple occurrences of one recording are edited together.",
 		"batch_title": "Find and replace in titles",

@@ -192,16 +192,21 @@
 
 	function armRow(n: number): RowPress | undefined {
 		const item = shown[n];
-		if (!item || !rowDraggable(n)) return;
+		if (!item || moving || preparingMove || resorting || updatingFromSpotify || repairApplying) return;
 		const selecting = selection.active;
-		const key = selecting ? selection.visibleKeys[n] : undefined;
+		const key = selection.visibleKeys[n];
 		const pid = id, epoch = auth.epoch;
 		const current = () => pid === id && epoch === auth.epoch;
 		return {
-			// A mouse hold never consumes a later drag; selection is opened from the row menu.
-			hold: () => false,
+			hold() {
+				if (selecting || selection.active || !current() || !key || selection.visibleKeys[n] !== key ||
+					!sameDragRow(shown[n], item) || moving || preparingMove || resorting || updatingFromSpotify || repairApplying) return false;
+				selection.enter();
+				if (!selection.has(key)) selection.toggle(key);
+				return true;
+			},
 			beginDrag() {
-				if (!current() || selection.active !== selecting ||
+				if (!current() || !rowDraggable(n) || selection.active !== selecting ||
 					(selecting && selection.visibleKeys[n] !== key) || !sameDragRow(shown[n], item)) return false;
 				const plan = dragPlan(n);
 				if (!plan) return false;

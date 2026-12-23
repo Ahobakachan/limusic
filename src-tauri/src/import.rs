@@ -1095,8 +1095,8 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
         }
         let cache_key = if append_only { format!("{APPEND_CACHE_PREFIX}{key}") } else { key.clone() };
         let answer = cached(&state, &cache_key).filter(|(tier, pick, _)| {
-            !append_only || *tier != Tier::Matched || pick.as_ref()
-                .is_some_and(|song| same_recording(&track, &comparison_song(song, &overrides)))
+            !append_only || (*tier == Tier::Matched && pick.as_ref()
+                .is_some_and(|song| same_recording(&track, &comparison_song(song, &overrides))))
         }).or_else(|| {
             // Reuse a previous proven match, not a stale failed or loosely ranked answer.
             if !append_only { return None; }

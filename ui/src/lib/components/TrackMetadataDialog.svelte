@@ -2,7 +2,7 @@
 	import { untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
-	import { searchCards, search, type BrowseItem, type SongItem } from '$lib/api';
+	import { searchCards, search, openExternal, type BrowseItem, type SongItem } from '$lib/api';
 	import { t } from '$lib/i18n.svelte';
 	import { useTrackArtwork, saveTrackArtwork, saveCatalogArtwork, removeTrackArtwork } from '$lib/track-artwork.svelte';
 	import { collectCovers, type CoverCandidate } from '$lib/cover-search';
@@ -45,6 +45,16 @@
 			coverSearched = true;
 		} catch (e) { error = String(e); }
 		finally { coverSearch = false; }
+	}
+	async function googleCovers() {
+		const q = coverQuery.trim() || defaultCoverQuery();
+		if (!q) return;
+		try { await openExternal('https://www.google.com/search?tbm=isch&q=' + encodeURIComponent(q)); }
+		catch (e) { error = String(e); }
+	}
+	function pasteCover(e: ClipboardEvent) {
+		const file = Array.from(e.clipboardData?.files ?? []).find(f => ['image/png','image/jpeg','image/webp'].includes(f.type));
+		if (file && !coverBusy) { e.preventDefault(); void changeCover(file); }
 	}
 	async function acceptCover() {
 		if (!pickedCover || coverBusy) return;
@@ -106,7 +116,7 @@
 			<Dialog.Title>{t('plus_metadata.edit')}</Dialog.Title>
 			<Dialog.Description>{t('plus_metadata.local_only')}</Dialog.Description>
 		</Dialog.Header>
-		<form class="flex flex-col gap-3" onsubmit={(e) => { e.preventDefault(); if (title.trim() && !coverBusy) save(); }}>
+		<form class="flex flex-col gap-3" onpaste={pasteCover} onsubmit={(e) => { e.preventDefault(); if (title.trim() && !coverBusy) save(); }}>
 			<div class="flex items-center gap-3">
 				{#if artwork.url || song.thumbnail}
 					<img src={artwork.url ?? thumb(song.thumbnail, 120)} alt="" class="size-20 rounded-md object-cover" />
@@ -132,6 +142,10 @@
 				<Button type="button" variant="outline" size="sm" disabled={coverSearch || coverBusy} onclick={findCovers}>
 					{coverSearch ? t('common.loading') : t('plus_metadata.find_cover')}
 				</Button>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				<Button type="button" variant="outline" size="sm" disabled={coverBusy} onclick={googleCovers}>{t('plus_metadata.google_images')}</Button>
+				<span class="text-xs text-muted-foreground">{t('plus_metadata.google_paste')}</span>
 			</div>
 			{#if covers.length}
 				<div class="grid max-h-60 grid-cols-3 gap-2 overflow-y-auto rounded border p-2">

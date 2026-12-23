@@ -14,15 +14,18 @@ export type RowPress = {
 export function playlistGesture(node: HTMLElement, arm: (index: number) => RowPress | undefined) {
 	let cleanup: (() => void) | undefined;
 	let swallow = false;
+	let stopNativeHold: (() => void) | undefined;
 	let nativeArmed: { row: HTMLElement; press: RowPress } | undefined;
 
 	// The original playlist rows used HTML5 drag/drop. Keep that path for ordinary
 	// single-row dragging; the multi-selection gesture still uses window mouse events.
 	function nativeStart(e: DragEvent) {
 		const armed = nativeArmed;
+		stopNativeHold?.();
 		nativeArmed = undefined;
 		const row = (e.target instanceof Element) ? e.target.closest<HTMLElement>('[data-playlist-index]') : null;
-		if (!row?.draggable || !node.contains(row)) return;
+		if (!row || !node.contains(row)) return;
+		if (swallow || !row.draggable) { e.preventDefault(); return; }
 		if (e.defaultPrevented || !armed || armed.row !== row || !e.dataTransfer || !armed.press.beginDrag()) {
 			e.preventDefault(); return;
 		}
@@ -65,10 +68,11 @@ export function playlistGesture(node: HTMLElement, arm: (index: number) => RowPr
 		window.addEventListener('dragend', () => stop(), opts);
 		window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') stop(); }, opts);
 	}
-	function mouseUp() { nativeArmed = undefined; }
+	function mouseUp() { stopNativeHold?.(); nativeArmed = undefined; }
 
 	function down(e: MouseEvent) {
 		cleanup?.();
+		stopNativeHold?.();
 		nativeArmed = undefined;
 		swallow = false;
 		if (e.button !== 0 || !(e.target instanceof Element)) return;
@@ -81,6 +85,28 @@ export function playlistGesture(node: HTMLElement, arm: (index: number) => RowPr
 		const press: RowPress = candidate;
 		if (row.draggable) {
 			nativeArmed = {row, press};
+			const abort = new AbortController();
+			const opts = { capture: true, signal: abort.signal };
+			const timer = setTimeout(() => {
+				if (nativeArmed?.row === row && press.hold()) {
+					swallow = true;
+					nativeArmed = undefined;
+				}
+				stopNativeHold?.();
+			}, LONG_PRESS_MS);
+			stopNativeHold = () => {
+				clearTimeout(timer);
+				abort.abort();
+				stopNativeHold = undefined;
+			};
+			window.addEventListener('mousemove', (ev) => {
+				if (!(ev.buttons & 1)) mouseUp();
+				else if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) > LONG_PRESS_SLOP)
+					stopNativeHold?.(); // motion cancels hold, but keeps native drag armed
+			}, opts);
+			window.addEventListener('blur', mouseUp, opts);
+			window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') mouseUp(); }, opts);
+			node.addEventListener('scroll', mouseUp, opts);
 			return;
 		}
 		const abort = new AbortController();
@@ -147,6 +173,7 @@ export function playlistGesture(node: HTMLElement, arm: (index: number) => RowPr
 	node.addEventListener('click', click, true);
 	return () => {
 		cleanup?.();
+		stopNativeHold?.();
 		node.removeEventListener('mousedown', down, true);
 		node.removeEventListener('dragstart', nativeStart, true);
 		window.removeEventListener('mouseup', mouseUp, true);
