@@ -91,3 +91,13 @@ No remote YouTube mutations occur in the metadata milestone. A change to the ori
   seconds of duration difference for unqualified tracks; otherwise retain the
   four-second limit. Recognize the standard YouTube " - Topic" suffix. Different
   versions and artists still require manual review.
+
+## Single-row drag regression
+- Outside selection mode, capture the row's own occurrence ID directly and use
+  the same safe move plan as a selected group. No checkbox keys or selection
+  state are required for an individual drag.
+- In-list drop takes precedence over sidebar copying. Revalidate the starting
+  order before a write; a refreshed list must not redirect a move.
+- Dragging remains available from the track-number handle and non-control body.
+  On non-manual sorts, the handle explains that it only copies to another
+  playlist; no hidden automatic switch of the playlist's sort preference.

@@ -55,6 +55,7 @@
 		selection,
 		selectionKey,
 		reorderable = false,
+		copyOnlyDrag = false,
 		externalGesture = false,
 		lazy = false,
 		trailing
@@ -107,6 +108,7 @@
 		selectionKey?: string;
 		/** Show the reorder affordance; the playlist owns the whole-row gesture. */
 		reorderable?: boolean;
+		copyOnlyDrag?: boolean;
 		externalGesture?: boolean;
 		/**
 		 * For a list that mounts every row it has and grows without bound (Library ▸ Songs, Local
@@ -328,7 +330,8 @@
 		<div class="flex min-w-0 shrink-0 items-center gap-3">
 			{#if index !== undefined}
 				<span
-					title={reorderable ? t('selection.drag_handle') : undefined}
+					title={reorderable ? t(copyOnlyDrag ? 'selection.drag_copy_only' : 'selection.drag_handle') : undefined}
+					data-reorder-handle={reorderable ? 'true' : undefined}
 					class="relative w-5 shrink-0 text-center text-xs {reorderable ? 'cursor-grab active:cursor-grabbing' : ''} {active
 						? 'text-primary'
 						: 'text-muted-foreground'}"

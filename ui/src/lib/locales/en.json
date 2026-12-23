@@ -214,6 +214,7 @@
 		"move_not_started": "No tracks were moved. {error}",
 		"move_not_confirmed": "The saved order could not be confirmed. Reloaded the actual playlist order.",
 		"drag_handle": "Drag anywhere on the track row",
+		"drag_copy_only": "Copy to another playlist. Use default manual order to rearrange this playlist.",
 		"move_load_all": "Load all to move tracks",
 		"move_position": "Move to position",
 		"move_saving": "Saving order…",

@@ -56,8 +56,8 @@
 	import type { BrowseItem, PlaylistPage, SongItem } from '$lib/api';
 	import { playlistGesture, type RowPress } from '$lib/playlist-gesture';
 	import { playlistDrop } from '$lib/playlist-drop.svelte';
-	import { copyDropAllowed } from '$lib/playlist-drop';
-	import { canDropAt, planGroupMove, groupPositionBoundary, canDropGroupAt, orderReadbackStatus, applyPlaylistMove, planRestoreOrder, appendPlaylistPage, type PlaylistMove } from '$lib/reorder';
+	import { copyDropAllowed, playlistDragPlan } from '$lib/playlist-drop';
+	import { planGroupMove, groupPositionBoundary, canDropGroupAt, orderReadbackStatus, applyPlaylistMove, planRestoreOrder, appendPlaylistPage, type PlaylistMove } from '$lib/reorder';
 	import { getCached, putCached, invalidateCachedPrefix } from '$lib/pagecache';
 	import { thumb } from '$lib/thumb';
 	import { appearance } from '$lib/theme.svelte';
@@ -141,13 +141,14 @@
 	let movePosition = $state<number | undefined>(1);
 	let preparingMove = $state(false);
 	let dragSongs: SongItem[] = [];
-	let reorderDrag = false;
+	let dragOrder: readonly SongItem[] = [];
+	let copyDrag = false;
 
 	function clearDrag() {
 		dragFrom = null;
 		dropAt = null;
 		dragIds = new Set();
-		dragSongs = []; reorderDrag = false; playlistDrop.active = false; playlistDrop.target = '';
+		dragSongs = []; dragOrder = []; copyDrag = false; playlistDrop.active = false; playlistDrop.target = '';
 	}
 
 	function selectedIds(): Set<string> | null {
@@ -158,6 +159,17 @@
 		return set.size === selection.count && set.size ? set : null;
 	}
 
+	function dragPlan(n: number) {
+		const row = shown[n];
+		if (!row || moving || preparingMove || resorting || updatingFromSpotify || repairApplying) return null;
+		// In normal playback mode use the actual row occurrence, not selection.visibleKeys.
+		const group = selection.active ? {
+			songs: selection.songs, ids: selectedIds(),
+			ready: selection.has(selection.visibleKeys[n]) &&
+				!selection.pending && !selection.hidden && !selection.selectingAll
+		} : undefined;
+		return playlistDragPlan(row, canReorder, !ui.addPending, group);
+	}
 	function rowDraggable(n: number) {
 		const row = shown[n];
 		return !!row && !moving && !preparingMove && !resorting && !updatingFromSpotify && !repairApplying &&
@@ -165,10 +177,13 @@
 			(!selection.active || (selection.has(selection.visibleKeys[n]) &&
 				!selection.pending && !selection.hidden && !selection.selectingAll));
 	}
+	function sameDragRow(a: SongItem | undefined, b: SongItem) {
+		return a === b || (!!a && !!b.set_video_id && a.set_video_id === b.set_video_id && a.video_id === b.video_id);
+	}
 
 	function sidebarTarget(targetId: string) {
 		const target = library.items.find(p => p.id === targetId);
-		if (!target || targetId === api.LIKED_MUSIC_ID || targetId === api.ON_REPEAT_ID ||
+		if (!copyDrag || !target || targetId === api.LIKED_MUSIC_ID || targetId === api.ON_REPEAT_ID ||
 			ui.addPending || savedIn.readOnly.includes(targetId) ||
 			(!api.isLocalPlaylist(targetId) && !auth.account?.signedIn) ||
 			!copyDropAllowed(target, id, dragSongs, api.isLocalPlaylist, api.isLocalId)) return undefined;
@@ -177,53 +192,55 @@
 
 	function armRow(n: number): RowPress | undefined {
 		const item = shown[n];
-		const key = selection.visibleKeys[n];
-		if (!item || key === undefined || moving || preparingMove) return;
+		if (!item || !rowDraggable(n)) return;
+		const selecting = selection.active;
+		const key = selecting ? selection.visibleKeys[n] : undefined;
 		const pid = id, epoch = auth.epoch;
 		const current = () => pid === id && epoch === auth.epoch;
 		return {
 			// A mouse hold never consumes a later drag; selection is opened from the row menu.
 			hold: () => false,
 			beginDrag() {
-				if (!current() || !rowDraggable(n) || selection.visibleKeys[n] !== key || shown[n]?.set_video_id !== item.set_video_id) return false;
-				const ids = selection.active ? selectedIds() : new Set<string>();
-				reorderDrag = canReorder && !!item.set_video_id &&
-					(!selection.active || !!ids?.has(item.set_video_id));
-				dragSongs = selection.active ? [...selection.songs] : [item];
-				if (!reorderDrag && (ui.addPending || dragSongs.some(s => !s.video_id || s.unavailable))) return false;
-				dragIds = ids ?? new Set();
+				if (!current() || selection.active !== selecting ||
+					(selecting && selection.visibleKeys[n] !== key) || !sameDragRow(shown[n], item)) return false;
+				const plan = dragPlan(n);
+				if (!plan) return false;
+				dragSongs = plan.songs;
+				dragIds = plan.reorderIds;
+				copyDrag = plan.copy;
+				dragOrder = shown;
 				dragFrom = n;
-				playlistDrop.active = true;
+				playlistDrop.active = copyDrag;
 				return true;
 			},
 			aim(x, y) {
-				playlistDrop.target = '';
-				if (!current() || dragFrom === null || !scrollerEl) { dropAt = null; return; }
-				const hit = document.elementFromPoint(x,y);
-				const targetId = hit?.closest<HTMLElement>('[data-playlist-copy-target]')?.dataset.playlistCopyTarget;
-				if (targetId && sidebarTarget(targetId)) {
-					playlistDrop.target = targetId; dropAt = null; return;
+				if (!current() || dragFrom === null || !scrollerEl) {
+					playlistDrop.target = ''; dropAt = null; return;
 				}
-				if (!reorderDrag) { dropAt = null; return; }
+				const hit = document.elementFromPoint(x,y);
 				const box = scrollerEl.getBoundingClientRect();
 				const row = hit?.closest<HTMLElement>('[data-playlist-index]');
-				if (!row || !scrollerEl.contains(row) || x < box.left || x > box.right || y < box.top || y > box.bottom) {
-					dropAt = null; return;
+				// Reorder takes priority inside the playlist, completely independent of sidebar.
+				if (row && scrollerEl.contains(row) && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
+					playlistDrop.target = '';
+					const r = row.getBoundingClientRect();
+					const target = Number(row.dataset.playlistIndex) + (y < r.top + r.height / 2 ? 0 : 1);
+					dropAt = canReorder && dragIds.size && canDropGroupAt(shown, dragIds, target, !!pl?.continuation)
+						? target : null;
+					return;
 				}
-				const r = row.getBoundingClientRect();
-				const target = Number(row.dataset.playlistIndex) + (y < r.top + r.height / 2 ? 0 : 1);
-				const valid = canReorder && (dragIds.size
-					? canDropGroupAt(shown, dragIds, target, !!pl?.continuation)
-					: canDropAt(target, shown, !!pl?.continuation));
-				dropAt = valid ? target : null;
+				dropAt = null;
+				const targetId = hit?.closest<HTMLElement>('[data-playlist-copy-target]')?.dataset.playlistCopyTarget;
+				playlistDrop.target = targetId && sidebarTarget(targetId) ? targetId : '';
 			},
 			drop() {
 				if (current() && dragFrom !== null) {
 					const target = sidebarTarget(playlistDrop.target);
 					if (target) void addSongsToPlaylist(target, [...dragSongs]);
-					else if (reorderDrag && dropAt !== null) {
-						if (dragIds.size) void moveGroup(dragIds, dropAt);
-						else if (canReorder) void moveTrack(dragFrom, dropAt);
+					else if (canReorder && dragIds.size && dropAt !== null) {
+						// A refresh must not silently reinterpret the drop's numeric boundary.
+						if (dragOrder.every((r,i) => sameDragRow(shown[i],r))) void moveGroup(dragIds, dropAt);
+						else toast.error(t('selection.move_stale'));
 					}
 				}
 				clearDrag();
@@ -454,10 +471,6 @@
 		void moveGroup(ids, boundary);
 	}
 
-	async function moveTrack(from: number, to: number) {
-		const occurrence = pl?.items[from]?.set_video_id;
-		if (occurrence) await moveGroup(new Set([occurrence]), to);
-	}
 
 	$effect(() => {
 		id;
@@ -1776,6 +1789,7 @@
 										selectionKey={selection.visibleKeys[n]}
 										onReplace={editable && !api.isLocalPlaylist(id) && item.set_video_id ? () => { if (!moving && !preparingMove && !updatingFromSpotify) replacementTarget = item; } : undefined}
 										reorderable={rowDraggable(n)}
+										copyOnlyDrag={!canReorder || !item.set_video_id}
 										externalGesture={true}
 										index={n}
 										columns={cols}

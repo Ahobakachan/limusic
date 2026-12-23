@@ -1,5 +1,5 @@
 import type { BrowseItem, SongItem } from './api.ts';
-import { copyDropAllowed } from './playlist-drop.ts';
+import { copyDropAllowed, playlistDragPlan } from './playlist-drop.ts';
 const check=(x:unknown,msg:string)=>{if(!x)throw Error(msg)};
 const list=(id:string)=>({id,kind:'playlist',title:id}) as BrowseItem;
 const song=(id:string,unavailable=false)=>({video_id:id,unavailable}) as SongItem;
@@ -12,3 +12,16 @@ check(!ok('other',[song('local:a')]),'no device files into remote playlist');
 check(ok('local:other',[song('local:a')]),'device files into local list');
 check(!ok('other',[]),'empty selection');
 console.log('ok');
+
+const a={...song('a'),set_video_id:'occ-a'}, b={...song('b'),set_video_id:'occ-b'};
+const single=playlistDragPlan(a,true,true);
+check(single?.reorderIds.size===1 && single.reorderIds.has('occ-a') && single.songs.length===1,'normal row can reorder with no selection state');
+check(playlistDragPlan(a,true,false)?.reorderIds.has('occ-a'),'copy busy must not disable single reorder');
+check(playlistDragPlan({...a,unavailable:true},true,true)?.reorderIds.has('occ-a'),'unavailable row still reorderable');
+check(!playlistDragPlan({...a,unavailable:true},true,true)?.copy,'unavailable row cannot copy');
+const group=playlistDragPlan(a,true,true,{songs:[a,b],ids:new Set(['occ-a','occ-b']),ready:true});
+check(group?.reorderIds.size===2 && group.songs.length===2,'selected group shares occurrence path');
+check(!playlistDragPlan(a,true,true,{songs:[a,b],ids:new Set(['occ-a','occ-b']),ready:false}),'invalid selection cannot drag');
+const sorted=playlistDragPlan(a,false,true);
+check(sorted?.reorderIds.size===0 && sorted.copy,'sorted list permits copy only');
+check(!playlistDragPlan(a,false,false),'no permitted operation');
