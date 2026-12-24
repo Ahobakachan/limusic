@@ -50,7 +50,7 @@
 		playback
 	} from '$lib/player.svelte';
 	import { asSong } from '$lib/browse';
-	import { mergeVideoResults, rankSongs, bestSearchTop } from '$lib/search-results';
+	import { mergeVideoResults, mergeSongResults } from '$lib/search-results';
 	import { appIcon } from '$lib/appicon.svelte';
 	import { thumb } from '$lib/thumb';
 	import { currentLocale, t } from '$lib/i18n.svelte';
@@ -64,7 +64,7 @@
 	// response gives a song row either its artist or its length, never both, so those rows land
 	// duration-less. The filtered endpoint returns "Artist • Album • 3:58" on every row.
 	let songs = $state<SongItem[]>([]);
-	// Keep video matches from both endpoints, even if the filtered endpoint returns none.
+	// Keep the raw filtered endpoint order; merge mixed-only matches in the derived lists.
 	let videos = $state<SongItem[]>([]);
 	let searched = $state('');
 	let searching = $state(false);
@@ -106,8 +106,8 @@
 			]);
 			if (latest !== q) return; // a newer search superseded this one
 			res = fresh;
-			songs = rankSongs(freshSongs, q);
-			videos = rankSongs(mergeVideoResults(freshVideos, fresh, asSong), q);
+			songs = freshSongs;
+			videos = freshVideos;
 			searched = q;
 			putCached(key, { res: fresh, songs, videos });
 		} catch (e) {
@@ -309,11 +309,12 @@
 	}
 
 	// --- Results ----------------------------------------------------------------------------------
-	const songRows = $derived(songs.length ? songs : (res?.songs ?? []).filter((item) => !item.isVideo).map(asSong));
-	const top = $derived(res && bestSearchTop(res, songs, videos, searched));
+	const songRows = $derived(res ? mergeSongResults(songs, res, asSong, cat === 'all') : songs);
+	const videoRows = $derived(res ? mergeVideoResults(videos, res, asSong, cat === 'all') : videos);
+	const top = $derived(res?.top[0]);
 	// On "All", Songs shares the row with the top result, and five rows is about its height.
 	const songList = $derived(cat === 'songs' ? songRows : songRows.slice(0, 5));
-	const videoList = $derived(cat === 'videos' ? videos : videos.slice(0, 4));
+	const videoList = $derived(cat === 'videos' ? videoRows : videoRows.slice(0, 4));
 	const selection = trackSelection(
 		() => songList,
 		() => songList,
@@ -330,7 +331,7 @@
 		!!res &&
 			!top &&
 			!songRows.length &&
-			!videos.length &&
+			!videoRows.length &&
 			!res.albums.length &&
 			!res.artists.length &&
 			!res.playlists.length
@@ -463,7 +464,7 @@
 				<div class="rail flex min-w-0 flex-1 gap-2 overflow-x-auto" role="group" aria-label={t('search.filters')}>
 					{#each CATS as c (c)}
 						<!-- Hidden with music videos off: there is no such thing as a video search then. -->
-						{#if c !== 'videos' || videos.length}
+						{#if c !== 'videos' || videoRows.length}
 							<button
 								class={chipClass(cat === c)}
 								aria-pressed={cat === c}

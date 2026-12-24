@@ -1,4 +1,4 @@
-import { mergeVideoResults, bestSearchTop, rankSongs } from './search-results.ts';
+import { mergeVideoResults, mergeSongResults, relevance } from './search-results.ts';
 import type { BrowseItem, SearchResults, SongItem } from './api';
 
 function equal(actual: unknown, expected: unknown) {
@@ -26,8 +26,22 @@ equal(result[0].duration, '42:00');
 equal(result.every(r => r.is_video), true);
 equal(mergeVideoResults([], { ...mixed, top: [], songs: [card('audio', false)] }, asSong), []);
 
-const unrelated = {...card('wrong',false),title:'Big Wave'};
-const albumVideo = {...asSong(card('match')),title:'ミカヅキBIGWAVE - METROPOLIS.exe [album]',is_video:true};
-const query = 'bigwave metropolis';
-equal(bestSearchTop({...mixed,top:[unrelated]},[],[albumVideo],query)?.id,'match');
-equal(rankSongs([asSong(unrelated),albumVideo],query)[0].video_id,'match');
+// Mixed-first (All) preserves the signed-in ranking even when filtered ranking differs.
+const first = mergeVideoResults([filtered], mixed, asSong, true);
+equal(first.map(r => r.video_id), ['full-album', 'another']);
+equal(first[1].duration, '42:00');
+
+// Category order stays as returned; mixed-only songs are not silently lost.
+const songA = card('first', false);
+const songB = card('second', false);
+const upload = {...card('upload', false), isUpload: true};
+const mixedSongs = {...mixed, songs: [songA, songB, {...card('video')}, upload]};
+const filteredSongs = [{...asSong(songB), duration:'3:42'}, asSong(songA)];
+equal(mergeSongResults(filteredSongs, mixedSongs, asSong).map(r => r.video_id), ['second', 'first', 'upload']);
+const allSongs = mergeSongResults(filteredSongs, mixedSongs, asSong, true);
+equal(allSongs.map(r => r.video_id), ['first', 'second', 'upload']);
+equal(allSongs[1].duration, '3:42');
+equal(mergeSongResults([], mixedSongs, asSong).map(r => r.video_id), ['first', 'second', 'upload']);
+
+// Unicode matching still serves local library search, not remote ranking.
+equal(relevance('bigwave metropolis', 'ミカヅキBIGWAVE - METROPOLIS.exe [album]') > 0, true);
