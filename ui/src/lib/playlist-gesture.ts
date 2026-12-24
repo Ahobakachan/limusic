@@ -70,12 +70,12 @@ export function playlistGesture(node: HTMLElement, arm: (index: number) => RowPr
 	}
 	function mouseUp() { stopNativeHold?.(); nativeArmed = undefined; }
 
-	function down(e: MouseEvent) {
+	function down(e: PointerEvent) {
 		cleanup?.();
 		stopNativeHold?.();
 		nativeArmed = undefined;
 		swallow = false;
-		if (e.button !== 0 || !(e.target instanceof Element)) return;
+		if (e.button !== 0 || e.isPrimary === false || !(e.target instanceof Element)) return;
 		const row = e.target.closest<HTMLElement>('[data-playlist-index]');
 		if (!row || !node.contains(row)) return;
 		const control = e.target.closest('button,a,input,select,textarea,label,[contenteditable],[role="checkbox"],[role="slider"],[role="menuitem"]');
@@ -114,45 +114,63 @@ export function playlistGesture(node: HTMLElement, arm: (index: number) => RowPr
 		const startX = e.clientX, startY = e.clientY;
 		let x = startX, y = startY;
 		let mode: 'pending' | 'held' | 'drag' | 'cancelled' = 'pending';
-		let frame = 0, last = 0;
+		let frame = 0, last = 0, stopped = false;
+		const pointerId = e.pointerId;
 		const timer = setTimeout(() => {
 			if (mode === 'pending' && press.hold()) { mode = 'held'; swallow = true; }
 		}, LONG_PRESS_MS);
 		function stop(cancel = true) {
+			if (stopped) return;
+			stopped = true;
 			clearTimeout(timer);
 			cancelAnimationFrame(frame);
 			abort.abort();
 			cleanup = undefined;
+			// Capture belongs to the stable scroll container, not the virtualized source row.
+			try { if (node.hasPointerCapture?.(pointerId)) node.releasePointerCapture(pointerId); } catch {}
 			if (cancel) press.cancel();
 		}
 		cleanup = () => stop();
 		function step(now: number) {
-			const dt = last ? Math.min(50, now - last) / 1000 : 0;
-			last = now;
-			scrollEdges(node, x, y, dt);
-			press.aim(x, y);
-			frame = requestAnimationFrame(step);
+			if (stopped) return;
+			try {
+				const dt = last ? Math.min(50, now - last) / 1000 : 0;
+				last = now;
+				scrollEdges(node, x, y, dt);
+				press.aim(x, y);
+				frame = requestAnimationFrame(step);
+			} catch { stop(); } // never strand dimmed rows if a scroll/layout callback fails
 		}
-		window.addEventListener('mousemove', (ev) => {
+		window.addEventListener('pointermove', (ev) => {
+			if (ev.pointerId !== pointerId) return;
 			if (!(ev.buttons & 1)) { stop(); return; }
 			x = ev.clientX; y = ev.clientY;
 			if (mode === 'pending' && Math.hypot(x - startX, y - startY) > LONG_PRESS_SLOP) {
 				clearTimeout(timer);
 				mode = press.beginDrag() ? 'drag' : 'cancelled';
 				swallow = true;
-				if (mode === 'drag') frame = requestAnimationFrame(step);
+				if (mode === 'drag') {
+					try { node.setPointerCapture?.(pointerId); } catch { /* window listeners remain */ }
+					frame = requestAnimationFrame(step);
+				}
 			}
-			if (mode === 'drag') { ev.preventDefault(); press.aim(x, y); }
-		}, opts);
-		window.addEventListener('mouseup', (ev) => {
-			if (ev.button !== 0) return;
 			if (mode === 'drag') {
-				press.aim(ev.clientX, ev.clientY);
+				ev.preventDefault();
+				try { press.aim(x, y); } catch { stop(); }
+			}
+		}, opts);
+		window.addEventListener('pointerup', (ev) => {
+			if (ev.pointerId !== pointerId || ev.button !== 0) return;
+			if (mode === 'drag') {
+				try { press.aim(ev.clientX, ev.clientY); }
+				catch { stop(); return; }
 				stop(false);
-				press.drop();
+				try { press.drop(); } finally { press.cancel(); }
 			} else stop();
 		}, opts);
-		window.addEventListener('dragstart', (ev) => ev.preventDefault(), opts);
+		window.addEventListener('pointercancel', (ev) => { if (ev.pointerId === pointerId) stop(); }, opts);
+		node.addEventListener('lostpointercapture', (ev) => { if (ev.pointerId === pointerId) stop(); }, opts);
+		window.addEventListener('dragstart', (ev) => { ev.preventDefault(); if (mode === 'drag') stop(); }, opts);
 		window.addEventListener('selectstart', (ev) => ev.preventDefault(), opts);
 		window.addEventListener('blur', () => stop(), opts);
 		window.addEventListener('keydown', (ev) => {
@@ -167,14 +185,14 @@ export function playlistGesture(node: HTMLElement, arm: (index: number) => RowPr
 		swallow = false;
 		e.preventDefault(); e.stopImmediatePropagation();
 	}
-	node.addEventListener('mousedown', down, true);
+	node.addEventListener('pointerdown', down, true);
 	node.addEventListener('dragstart', nativeStart, true);
 	window.addEventListener('mouseup', mouseUp, true);
 	node.addEventListener('click', click, true);
 	return () => {
 		cleanup?.();
 		stopNativeHold?.();
-		node.removeEventListener('mousedown', down, true);
+		node.removeEventListener('pointerdown', down, true);
 		node.removeEventListener('dragstart', nativeStart, true);
 		window.removeEventListener('mouseup', mouseUp, true);
 		nativeArmed = undefined;

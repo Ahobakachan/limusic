@@ -4,7 +4,9 @@ import { browser } from '$app/environment';
 import { SvelteMap } from 'svelte/reactivity';
 import { catalogCoverUrl } from './cover-search';
 import { thumb } from './thumb';
-import { selectedRecords, type MergePolicy } from './metadata-backup';
+import { encodeChunk } from './metadata-sync';
+import { digestBytes, compareMutation } from './metadata-mutation';
+import { decodeCover, selectedRecords, type MergePolicy } from './metadata-backup';
 
 const STORE = 'covers';
 let dbPromise: Promise<IDBDatabase> | undefined;
@@ -71,7 +73,7 @@ export function useTrackArtwork(id: () => string | undefined) {
 	return { get url() { return value?.id === id() ? value?.url : undefined; } };
 }
 
-async function change(id: string, cover?: Blob) {
+async function changeUnlocked(id: string, cover?: Blob) {
 	await ensureIndex();
 	const db = await database();
 	await new Promise<void>((resolve, reject) => {
@@ -85,6 +87,37 @@ async function change(id: string, cover?: Blob) {
 	});
 	if (cover) revisions.set(id, (revisions.get(id) ?? 0) + 1);
 	else revisions.delete(id);
+}
+
+let writes: Promise<unknown> = Promise.resolve();
+function serialized<T>(run: () => Promise<T>): Promise<T> {
+    const next = writes.catch(() => {}).then(run);
+    writes = next;
+    return next;
+}
+function change(id: string, cover?: Blob) {
+    return serialized(() => changeUnlocked(id, cover));
+}
+export function compareAndSwapArtwork(id: string, baseHash: string|null, jpeg: string|null, allowed: () => boolean) {
+    return serialized(async () => {
+        if (!allowed()) return 'denied';
+        const db = await database();
+        const current = await read<Blob|undefined>(db.transaction(STORE).objectStore(STORE).get(id));
+        const hash = (value:string) => digestBytes(new TextEncoder().encode(value));
+        const existing = current ? await hash(encodeChunk(new Uint8Array(await current.arrayBuffer()))) : null;
+        const desired = jpeg ? await hash(jpeg) : null;
+        const result = compareMutation(existing,baseHash,desired);
+        if (result !== 'write') return result;
+        const blob = jpeg ? new Blob([decodeCover(jpeg)], {type:'image/jpeg'}) : undefined;
+        if (blob) {
+            const image = await createImageBitmap(blob);
+            try { if (!image.width || image.width !== image.height || image.width > 720) return 'invalid'; }
+            finally { image.close(); }
+        }
+        if (!allowed()) return 'denied';
+        await changeUnlocked(id,blob);
+        return 'applied';
+    });
 }
 
 export const removeTrackArtwork = (id: string) => change(id);
@@ -155,7 +188,7 @@ export async function artworkSnapshot(): Promise<StoredArtwork[]> {
 
 /** Apply covers in one transaction. Stage metadata only after the current keys have been read;
  * an IDB abort rolls it back. The modal prevents concurrent editing in the main window. */
-export async function mergeArtwork<T extends { rollback: () => void }>(
+async function mergeArtworkUnlocked<T extends { rollback: () => void }>(
 	incoming: StoredArtwork[], policy: MergePolicy, stageMetadata: () => T
 ): Promise<{ artwork: number; metadata: T }> {
 	await ensureIndex();
@@ -189,4 +222,10 @@ export async function mergeArtwork<T extends { rollback: () => void }>(
 		};
 		// Unhandled request errors abort the transaction; onabort performs the rollback.
 	});
+}
+
+export function mergeArtwork<T extends { rollback: () => void }>(
+    incoming: StoredArtwork[], policy: MergePolicy, stageMetadata: () => T
+): Promise<{ artwork: number; metadata: T }> {
+    return serialized(() => mergeArtworkUnlocked(incoming, policy, stageMetadata));
 }

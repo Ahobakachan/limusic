@@ -32,6 +32,7 @@ const PEERS: &str = "link_sync_peers";
 /// Appearance's "Match my other devices".
 const MATCH_THEME: &str = "link_match_theme";
 const METADATA_SHARE: &str = "link_metadata_share";
+const METADATA_WRITE: &str = "link_metadata_write";
 /// When the user last changed the look here (unix ms). Unset reads 0; switching Match on writes -1,
 /// older than any look, so the other device's wins even when it was never changed.
 const THEME_AT: &str = "link_theme_at";
@@ -93,12 +94,33 @@ impl LinkSession {
             .and_then(|all| all.get(id).copied()).unwrap_or(false)
     }
 
+    pub(super) fn metadata_write(&self, id: &str) -> bool {
+        self.metadata_share(id) &&
+            self.db.get_setting(METADATA_WRITE).and_then(|s| serde_json::from_str::<HashMap<String, bool>>(&s).ok())
+                .and_then(|all| all.get(id).copied()).unwrap_or(false)
+    }
+
+    fn set_metadata_write_locked(&self, id: &str, on: bool) {
+        let mut all = self.db.get_setting(METADATA_WRITE).and_then(|s| serde_json::from_str::<HashMap<String, bool>>(&s).ok()).unwrap_or_default();
+        if on { all.insert(id.to_owned(), true); } else { all.remove(id); }
+        self.db.set_setting(METADATA_WRITE, &serde_json::to_string(&all).unwrap_or_default());
+    }
+
+    pub fn set_metadata_write(&self, id: &str, on: bool) {
+        {
+            let _guard = self.sync();
+            self.set_metadata_write_locked(id, on && self.metadata_share(id));
+        }
+        self.emit_state();
+    }
+
     pub fn set_metadata_share(&self, id: &str, on: bool) {
         {
             let _guard = self.sync();
             let mut all = self.db.get_setting(METADATA_SHARE).and_then(|s| serde_json::from_str::<HashMap<String, bool>>(&s).ok()).unwrap_or_default();
             if on { all.insert(id.to_owned(), true); } else { all.remove(id); }
             self.db.set_setting(METADATA_SHARE, &serde_json::to_string(&all).unwrap_or_default());
+            if !on { self.set_metadata_write_locked(id, false); }
         }
         self.emit_state();
     }
@@ -111,7 +133,7 @@ impl LinkSession {
     }
 
     pub fn metadata_reply(&self, to: &str, action: Value) -> Result<(), String> {
-        if action.get("kind").and_then(Value::as_str) != Some("sync_metadata_reply") ||
+        if !matches!(action.get("kind").and_then(Value::as_str), Some("sync_metadata_reply" | "sync_metadata_edit_ack")) ||
             serde_json::to_vec(&action).map_or(true, |v| v.len() > 96 * 1024) ||
             !self.metadata_allowed(to) {
             return Err("Metadata sync not allowed or packet is too large".into());
@@ -186,6 +208,7 @@ impl LinkSession {
                 if all.remove(id).is_some() {
                     self.db.set_setting(METADATA_SHARE, &serde_json::to_string(&all).unwrap_or_default());
                 }
+                self.set_metadata_write_locked(id, false);
                 s.heard.remove(id);
                 s.sent_up_to.remove(id);
                 if s.prompt.as_deref() == Some(id) {
@@ -202,6 +225,7 @@ impl LinkSession {
                 s.prompt = None;
                 self.db.delete_setting(PEERS);
                 self.db.delete_setting(METADATA_SHARE);
+                self.db.delete_setting(METADATA_WRITE);
             }
         }
     }
@@ -261,6 +285,19 @@ impl LinkSession {
             "sync_metadata_pull" if self.metadata_allowed(from) => {
                 if serde_json::to_vec(a).is_ok_and(|v| v.len() <= 1024) {
                     let _ = self.app.emit("link-metadata-pull", json!({"from": from, "action": a}));
+                }
+            }
+            "sync_metadata_edit" if self.metadata_allowed(from) => {
+                if serde_json::to_vec(a).is_ok_and(|v| v.len() <= 96 * 1024) {
+                    if self.metadata_write(from) {
+                        let _ = self.app.emit("link-metadata-pull", json!({"from": from, "action": a}));
+                    } else {
+                        let request = a.get("request").and_then(Value::as_str).unwrap_or("");
+                        let digest = a.get("digest").and_then(Value::as_str).unwrap_or("");
+                        if request.len() <= 64 && digest.len() == 64 {
+                            self.send_to(from, json!({"kind":"sync_metadata_edit_ack","v":1,"request":request,"digest":digest,"status":"denied","index":a.get("index")}));
+                        }
+                    }
                 }
             }
             "sync_pull" => {

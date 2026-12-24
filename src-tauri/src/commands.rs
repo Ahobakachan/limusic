@@ -3073,6 +3073,12 @@ pub async fn link_set_metadata_share(state: St<'_>, device_id: String, on: bool)
 }
 
 #[tauri::command]
+pub async fn link_set_metadata_write(state: St<'_>, device_id: String, on: bool) -> Result<(), String> {
+    state.link.set_metadata_write(&device_id, on);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn link_metadata_reply(state: St<'_>, device_id: String, action: serde_json::Value) -> Result<(), String> {
     state.link.metadata_reply(&device_id, action)
 }

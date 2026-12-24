@@ -456,6 +456,7 @@ impl LinkSession {
                     "playing": u.user_id == inner.room.host_id && inner.room.is_playing,
                     "share": shares.get(&u.user_id).copied().flatten(),
                     "metadataShare": self.metadata_share(&u.user_id),
+                    "metadataWrite": self.metadata_write(&u.user_id),
                     // Its last hello's history flag; null until it said hello.
                     "theyShare": theirs.get(&u.user_id).copied(),
                 })

@@ -1963,6 +1963,7 @@ export interface LinkDevice {
 	/** History and searches shared with it; null until the user answered. */
 	share: boolean | null;
 	metadataShare?: boolean;
+	metadataWrite?: boolean;
 	/** Its last hello said it shares history back; null until it said hello. */
 	theyShare: boolean | null;
 }
@@ -2008,6 +2009,8 @@ export const linkSetSharing = (deviceId: string, on: boolean) =>
 	invoke<void>('link_set_sharing', { deviceId, on });
 export const linkSetMetadataShare = (deviceId: string, on: boolean) =>
     invoke<void>('link_set_metadata_share', { deviceId, on });
+export const linkSetMetadataWrite = (deviceId: string, on: boolean) =>
+    invoke<void>('link_set_metadata_write', { deviceId, on });
 export const linkMetadataReply = (deviceId: string, action: Record<string, unknown>) =>
     invoke<void>('link_metadata_reply', { deviceId, action });
 export const onLinkMetadataPull = (cb: (p: {from: string; action: unknown}) => void): Promise<UnlistenFn> =>
