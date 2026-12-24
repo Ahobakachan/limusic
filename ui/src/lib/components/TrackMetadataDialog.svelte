@@ -1,9 +1,11 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { untrack, onDestroy } from 'svelte';
+	import { invoke } from '@tauri-apps/api/core';
+	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
-	import { searchCards, search, openExternal, type BrowseItem, type SongItem } from '$lib/api';
-	import { t } from '$lib/i18n.svelte';
+	import { searchCards, search, type BrowseItem, type SongItem } from '$lib/api';
+	import { t, currentLocale } from '$lib/i18n.svelte';
 	import { useTrackArtwork, saveTrackArtwork, saveCatalogArtwork, removeTrackArtwork } from '$lib/track-artwork.svelte';
 	import { collectCovers, type CoverCandidate } from '$lib/cover-search';
 	import { thumb } from '$lib/thumb';
@@ -46,11 +48,58 @@
 		} catch (e) { error = String(e); }
 		finally { coverSearch = false; }
 	}
+	let googleToken: string | null = null;
+	let stopGoogle: UnlistenFn | undefined;
+	let disposed = false;
+	let googlePreview = $state<{ file: File; url: string; width: number; height: number } | null>(null);
+	function discardGoogle() {
+		if (googlePreview) URL.revokeObjectURL(googlePreview.url);
+		googlePreview = null;
+	}
+	function closeGoogle() {
+		const token = googleToken;
+		googleToken = null;
+		stopGoogle?.(); stopGoogle = undefined;
+		if (token) void invoke('close_google_cover_picker', { token }).catch(() => {});
+	}
+	onDestroy(() => { disposed = true; closeGoogle(); discardGoogle(); });
 	async function googleCovers() {
 		const q = coverQuery.trim() || defaultCoverQuery();
-		if (!q) return;
-		try { await openExternal('https://www.google.com/search?tbm=isch&q=' + encodeURIComponent(q)); }
-		catch (e) { error = String(e); }
+		if (!q || coverBusy) return;
+		coverQuery = q; error = '';
+		closeGoogle(); discardGoogle();
+		const token = crypto.randomUUID();
+		googleToken = token;
+		try {
+			const off = await listen<{ token: string; image: string }>('plus-google-cover-picked', async ({ payload }) => {
+				if (disposed || googleToken !== token || payload.token !== token || coverBusy) return;
+				closeGoogle(); coverBusy = true; error = '';
+				try {
+					const data = await invoke<{ mime: string; base64: string }>('download_google_cover', { image: payload.image });
+					const bytes = Uint8Array.from(atob(data.base64), c => c.charCodeAt(0));
+					const file = new File([bytes], 'google-cover', { type: data.mime });
+					const bitmap = await createImageBitmap(file);
+					try {
+						if (!bitmap.width || !bitmap.height || bitmap.width * bitmap.height > 64_000_000) throw new Error('Unsupported image dimensions.');
+						if (!disposed) googlePreview = { file, url: URL.createObjectURL(file), width: bitmap.width, height: bitmap.height };
+					} finally { bitmap.close(); }
+				} catch (e) { if (!disposed) error = String(e); }
+				finally { coverBusy = false; }
+			});
+			if (disposed || googleToken !== token) { off(); return; }
+			stopGoogle = off;
+			await invoke('open_google_cover_picker', { query: q, token, russian: currentLocale.id === 'ru' });
+			if (disposed || googleToken !== token) await invoke('close_google_cover_picker', { token });
+		} catch(e) { if (googleToken === token) { closeGoogle(); error = String(e); } }
+	}
+	async function acceptGoogle() {
+		if (!googlePreview || coverBusy) return;
+		coverBusy = true; coverSaved = false; error = '';
+		try {
+			await saveTrackArtwork(song.video_id, googlePreview.file);
+			coverSaved = true; discardGoogle(); covers = []; pickedCover = null; coverSearched = false;
+		} catch(e) { error = String(e); }
+		finally { coverBusy = false; }
 	}
 	function pasteCover(e: ClipboardEvent) {
 		const file = Array.from(e.clipboardData?.files ?? []).find(f => ['image/png','image/jpeg','image/webp'].includes(f.type));
@@ -147,6 +196,16 @@
 				<Button type="button" variant="outline" size="sm" disabled={coverBusy} onclick={googleCovers}>{t('plus_metadata.google_images')}</Button>
 				<span class="text-xs text-muted-foreground">{t('plus_metadata.google_paste')}</span>
 			</div>
+			{#if googlePreview}
+				<div class="flex items-center gap-3 rounded border p-2">
+					<img src={googlePreview.url} alt="" class="size-24 rounded-md object-contain bg-muted" />
+					<div class="flex min-w-0 flex-1 flex-col items-start gap-2">
+						<span class="text-sm">{googlePreview.width} × {googlePreview.height}</span>
+						<Button type="button" size="sm" disabled={coverBusy} onclick={acceptGoogle}>{t('plus_metadata.accept_cover')}</Button>
+						<Button type="button" size="sm" variant="ghost" disabled={coverBusy} onclick={discardGoogle}>{t('plus_metadata.google_discard')}</Button>
+					</div>
+				</div>
+			{/if}
 			{#if covers.length}
 				<div class="grid max-h-60 grid-cols-3 gap-2 overflow-y-auto rounded border p-2">
 					{#each covers as cover (cover.url)}

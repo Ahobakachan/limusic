@@ -45,6 +45,7 @@ mod potoken;
 mod preview;
 mod romanize;
 mod session;
+mod cover_picker;
 mod spotify;
 mod state;
 mod stats;
@@ -1871,6 +1872,9 @@ pub fn run() {
             native::native_offer,
             native::try_native,
             commands::open_external,
+            cover_picker::open_google_cover_picker,
+            cover_picker::close_google_cover_picker,
+            cover_picker::download_google_cover,
             commands::quit_app,
             commands::diagnostics,
             commands::diagnostics_summary,
