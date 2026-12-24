@@ -67,6 +67,13 @@ pub(super) struct SyncState {
     look: Option<Value>,
 }
 
+/// Correlate requests without reflecting an arbitrary peer-controlled object.
+fn metadata_request(a: &Value) -> Option<&str> {
+    let request = a.get("request")?.as_str()?;
+    (a.get("v")?.as_u64() == Some(1) && (1..=64).contains(&request.len()) &&
+        request.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')).then_some(request)
+}
+
 impl LinkSession {
     fn sync(&self) -> std::sync::MutexGuard<'_, SyncState> {
         self.sync.lock().unwrap_or_else(|e| e.into_inner())
@@ -125,11 +132,14 @@ impl LinkSession {
         self.emit_state();
     }
 
-    fn metadata_allowed(&self, id: &str) -> bool {
+    fn metadata_peer(&self, id: &str) -> bool {
         let inner = self.lock();
         inner.joined && inner.config.as_ref().is_some_and(|c| c.server.is_empty() || c.server.starts_with("wss://"))
             && inner.room.users.iter().any(|u| u.user_id == id && u.user_id != inner.me() && u.is_connected)
-            && self.metadata_share(id)
+    }
+
+    fn metadata_allowed(&self, id: &str) -> bool {
+        self.metadata_peer(id) && self.metadata_share(id)
     }
 
     pub fn metadata_reply(&self, to: &str, action: Value) -> Result<(), String> {
@@ -282,20 +292,35 @@ impl LinkSession {
                     self.send_theme(from);
                 }
             }
-            "sync_metadata_pull" if self.metadata_allowed(from) => {
-                if serde_json::to_vec(a).is_ok_and(|v| v.len() <= 1024) {
-                    let _ = self.app.emit("link-metadata-pull", json!({"from": from, "action": a}));
+            // A tiny capability reply lets the phone discover the one PC that has opted in.
+            // No track data is sent until the user grants per-device read permission.
+            "sync_metadata_probe" if self.metadata_peer(from) => {
+                if let Some(request) = metadata_request(a) {
+                    self.send_to(from, json!({"kind":"sync_metadata_offer","v":1,"request":request,
+                        "read":self.metadata_share(from),"write":self.metadata_write(from)}));
                 }
             }
-            "sync_metadata_edit" if self.metadata_allowed(from) => {
-                if serde_json::to_vec(a).is_ok_and(|v| v.len() <= 96 * 1024) {
+            "sync_metadata_pull" if self.metadata_peer(from) => {
+                if serde_json::to_vec(a).is_ok_and(|v| v.len() <= 1024) && metadata_request(a).is_some() {
+                    if self.metadata_share(from) {
+                        // Explicit Rust-side consent, even if the UI state hasn't caught up yet.
+                        if let Err(e) = self.app.emit("link-metadata-pull", json!({"from": from, "action": a})) {
+                            tracing::warn!(error = %e, "metadata: webview event could not be emitted");
+                            self.send_to(from, json!({"kind":"sync_metadata_reply","v":1,"request":a.get("request"),"index":a.get("index"),"error":"unavailable"}));
+                        }
+                    } else {
+                        self.send_to(from, json!({"kind":"sync_metadata_reply","v":1,"request":a.get("request"),"index":a.get("index"),"error":"denied"}));
+                    }
+                }
+            }
+            "sync_metadata_edit" if self.metadata_peer(from) => {
+                if serde_json::to_vec(a).is_ok_and(|v| v.len() <= 96 * 1024) && metadata_request(a).is_some() {
                     if self.metadata_write(from) {
                         let _ = self.app.emit("link-metadata-pull", json!({"from": from, "action": a}));
                     } else {
-                        let request = a.get("request").and_then(Value::as_str).unwrap_or("");
                         let digest = a.get("digest").and_then(Value::as_str).unwrap_or("");
-                        if request.len() <= 64 && digest.len() == 64 {
-                            self.send_to(from, json!({"kind":"sync_metadata_edit_ack","v":1,"request":request,"digest":digest,"status":"denied","index":a.get("index")}));
+                        if digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()) {
+                            self.send_to(from, json!({"kind":"sync_metadata_edit_ack","v":1,"request":a.get("request"),"digest":digest,"status":"denied","index":a.get("index")}));
                         }
                     }
                 }
@@ -554,6 +579,15 @@ mod tests {
 
     /// The contract line from the phone's plan, as the phone sends it.
     const PHONE_PLAYS: &str = r#"{"kind":"sync_plays","more":true,"plays":[{"played_at":1765100123,"secs":187,"song":{"id":"dQw4w9WgXcQ","title":"Song","artists":[{"name":"One","id":"UCone"},{"name":"Two"}],"album":{"name":"Album","id":"MPREb_x"},"duration_s":213,"thumbnail":"https://lh3.googleusercontent.com/a","video":false}}]}"#;
+
+    #[test]
+    fn metadata_request_nonce_is_bounded_and_versioned() {
+        assert_eq!(metadata_request(&json!({"v":1,"request":"test_1-a"})), Some("test_1-a"));
+        assert!(metadata_request(&json!({"v":2,"request":"test"})).is_none());
+        assert!(metadata_request(&json!({"v":1,"request":"a".repeat(65)})).is_none());
+        assert!(metadata_request(&json!({"v":1,"request":{"nested":true}})).is_none());
+        assert!(metadata_request(&json!({"v":1,"request":"bad nonce"})).is_none());
+    }
 
     #[test]
     fn a_phone_play_becomes_a_song_and_goes_back_the_same() {

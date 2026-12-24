@@ -35,7 +35,9 @@ function snapshot() {
 }
 async function answer(from: string, raw: unknown) {
     const a = parsePull(raw);
-    if (!a || !link.devices.some(d => d.id === from && d.online && d.metadataShare)) return;
+    // Rust already verifies per-peer read consent at ingress and again before each reply.
+    // The reactive UI snapshot can lag a newly toggled permission or a reconnect.
+    if (!a) return;
     const reply = (fields: Record<string, unknown>) => linkMetadataReply(from, {kind: 'sync_metadata_reply', v: 1, request: a.request, index: a.index, ...fields});
     try {
         for (const [id, transfer] of transfers) if (Date.now() - transfer.snapshot.created > 10 * 60_000) transfers.delete(id);
@@ -53,7 +55,8 @@ async function answer(from: string, raw: unknown) {
         }
         await reply({revision, ...snapshotChunk(bytes, a.index)});
     } catch (e) {
-        await reply({error: String(e).includes('16 MiB') ? 'too_large' : 'unavailable'}).catch(() => {});
+        console.warn('Metadata snapshot could not be sent', e instanceof Error ? e.name : 'error');
+        await reply({error: String(e).includes('16 MiB') ? 'too_large' : 'snapshot_error'}).catch(() => {});
     }
 }
 type Upload = {request:string; digest:string; total:number; chunks:Uint8Array<ArrayBuffer>[]; size:number; created:number};
