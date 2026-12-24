@@ -253,3 +253,4 @@ jobs:
           export STATIC_VCRUNTIME=true
           cargo clean --release -p v8
           cargo test --release --locked -p limusic-app --lib import::tests::append_only
+          cargo test --release --locked -p limusic-app --lib cover_picker::tests

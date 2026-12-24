@@ -1,7 +1,7 @@
 //! An isolated Google Images window; it has no Limusic IPC access or shared login.
 //! Only a user-selected image reference returns to the metadata editor.
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{net::IpAddr, time::Duration};
+use std::{net::{IpAddr, SocketAddr}, time::Duration};
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const LIMIT: usize = 20 * 1024 * 1024;
@@ -120,12 +120,106 @@ fn checked_host(url: &Url) -> Result<&str, String> {
     let host = url.host_str().ok_or("Image URL has no hostname")?;
     if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty()
         || url.password().is_some() || host.parse::<IpAddr>().is_ok()
-        || !host.contains('.') || host.starts_with('[') || host.ends_with(".local")
+        || !host.contains('.') || host.ends_with('.') || host.starts_with('[') || host.ends_with(".local")
         || host.ends_with(".localhost") || host.ends_with(".internal")
     {
         return Err("Only public HTTPS image URLs are supported".into());
     }
     Ok(host)
+}
+
+// A mixed A/AAAA response can include unroutable entries. Never connect to those entries;
+// pin only public results, rather than rejecting a usable public answer.
+fn public_addresses(addresses: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let mut result = Vec::new();
+    for mut addr in addresses {
+        if let IpAddr::V6(v6) = addr.ip() {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                addr = SocketAddr::new(IpAddr::V4(v4), addr.port());
+            }
+        }
+        if public_ip(addr.ip()) && !result.contains(&addr) {
+            result.push(addr);
+        }
+    }
+    result
+}
+
+fn fake_ip(ip: IpAddr) -> bool {
+    // The benchmarking range is commonly used by local VPNs as synthetic DNS answers.
+    // These are NOT admissible download destinations, even when a VPN is present.
+    match ip {
+        IpAddr::V4(v) => { let [a, b, _, _] = v.octets(); a == 198 && (b == 18 || b == 19) }
+        IpAddr::V6(v) => v.to_ipv4_mapped().is_some_and(|v| fake_ip(v.into())),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct DnsResponse {
+    #[serde(rename = "Status")]
+    status: u32,
+    #[serde(rename = "Answer", default)]
+    answer: Vec<DnsAnswer>,
+}
+#[derive(serde::Deserialize)]
+struct DnsAnswer {
+    #[serde(rename = "type")]
+    kind: u16,
+    data: String,
+}
+
+fn dns_addresses(response: DnsResponse) -> Vec<SocketAddr> {
+    if response.status != 0 { return Vec::new(); }
+    public_addresses(response.answer.into_iter().filter_map(|record| {
+        let ip: IpAddr = record.data.parse().ok()?;
+        if !matches!((record.kind, ip), (1, IpAddr::V4(_)) | (28, IpAddr::V6(_))) { return None; }
+        Some(SocketAddr::new(ip, 443))
+    }))
+}
+
+async fn doh_query(client: &reqwest::Client, host: &str, kind: &str) -> Vec<SocketAddr> {
+    let Ok(mut response) = client.get("https://dns.google/resolve")
+        .query(&[("name", host), ("type", kind)])
+        .header(reqwest::header::ACCEPT, "application/dns-json")
+        .send().await else { return Vec::new(); };
+    if !response.status().is_success() { return Vec::new(); }
+    let mut bytes = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) if bytes.len() + chunk.len() <= 65536 => bytes.extend_from_slice(&chunk),
+            Ok(None) => break,
+            _ => return Vec::new(),
+        }
+    }
+    serde_json::from_slice::<DnsResponse>(&bytes).map(dns_addresses).unwrap_or_default()
+}
+
+async fn public_dns_fallback(host: &str) -> Vec<SocketAddr> {
+    // Ask Google Public DNS over HTTPS (domain only, not the image path). Pin the resolver
+    // itself so the synthetic local DNS answer cannot redirect this request either.
+    let resolvers = [SocketAddr::from(([8, 8, 8, 8], 443)), SocketAddr::from(([8, 8, 4, 4], 443))];
+    let Ok(client) = reqwest::Client::builder().no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs("dns.google", &resolvers)
+        .timeout(Duration::from_secs(8)).build() else { return Vec::new(); };
+    let (a, aaaa) = tokio::join!(doh_query(&client, host, "A"), doh_query(&client, host, "AAAA"));
+    public_addresses(a.into_iter().chain(aaaa))
+}
+
+async fn resolve_image_host(host: &str) -> Result<Vec<SocketAddr>, String> {
+    let addresses: Vec<_> = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host((host, 443)))
+        .await.map_err(|_| "Image hostname lookup timed out")?
+        .map_err(|_| "Image hostname lookup failed")?.collect();
+    let public = public_addresses(addresses.iter().copied());
+    if !public.is_empty() { return Ok(public); }
+    // Only fall back for an identifiable synthetic VPN DNS response, not localhost/private
+    // networks, blocked 0.0.0.0 domains or other DNS errors.
+    if addresses.iter().any(|addr| fake_ip(addr.ip())) {
+        let public = public_dns_fallback(host).await;
+        if !public.is_empty() { return Ok(public); }
+        return Err("VPN Fake-IP DNS: could not resolve the image through public DNS. Try its Google thumbnail or paste the image.".into());
+    }
+    Err("Image host has no public address. Try a different result or paste the image.".into())
 }
 
 #[derive(serde::Serialize)]
@@ -161,12 +255,7 @@ pub async fn download_google_cover(image: String) -> Result<DownloadedCover, Str
     // Allow normal image redirects, but resolve and validate every destination independently.
     for _ in 0..4 {
         let host = checked_host(&url)?.to_owned();
-        let addresses: Vec<_> = tokio::time::timeout(Duration::from_secs(8), tokio::net::lookup_host((host.as_str(), 443)))
-            .await.map_err(|_| "Image hostname lookup timed out")?
-            .map_err(|_| "Image hostname lookup failed")?.collect();
-        if addresses.is_empty() || addresses.iter().any(|addr| !public_ip(addr.ip())) {
-            return Err("Image host does not resolve exclusively to public addresses".into());
-        }
+        let addresses = resolve_image_host(&host).await?;
         // Pin DNS results, disable proxies and automatic redirects to prevent local-network requests.
         let client = reqwest::Client::builder().no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -201,6 +290,27 @@ pub async fn download_google_cover(image: String) -> Result<DownloadedCover, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mixed_dns_pins_only_public_ips() {
+        let addresses = ["127.0.0.1:443", "198.18.1.2:443", "8.8.8.8:443", "[::ffff:8.8.8.8]:443", "[::ffff:127.0.0.1]:443"];
+        let public = public_addresses(addresses.into_iter().map(|addr| addr.parse().unwrap()));
+        assert_eq!(public, vec!["8.8.8.8:443".parse::<SocketAddr>().unwrap()]);
+        assert!(fake_ip("198.18.1.2".parse().unwrap()));
+        assert!(fake_ip("::ffff:198.19.2.3".parse().unwrap()));
+        assert!(!public_ip("198.18.1.2".parse().unwrap()));
+        assert!(!fake_ip("192.168.0.1".parse().unwrap()));
+        assert!(!fake_ip("0.0.0.0".parse().unwrap()));
+    }
+
+    #[test]
+    fn doh_only_returns_public_address_records() {
+        let data = r#"{"Status":0,"Answer":[{"type":5,"data":"alias.example."},{"type":1,"data":"198.19.0.1"},{"type":1,"data":"8.8.8.8"},{"type":28,"data":"::1"},{"type":28,"data":"2607:f8b0::1"},{"type":1,"data":"2607:f8b0::2"}]}"#;
+        let result = dns_addresses(serde_json::from_str(data).unwrap());
+        assert_eq!(result, vec!["8.8.8.8:443".parse::<SocketAddr>().unwrap(), "[2607:f8b0::1]:443".parse::<SocketAddr>().unwrap()]);
+        let failure = r#"{"Status":3,"Answer":[{"type":1,"data":"8.8.8.8"}]}"#;
+        assert!(dns_addresses(serde_json::from_str(failure).unwrap()).is_empty());
+    }
+
     #[test]
     fn rejects_private_and_special_networks() {
         for ip in ["127.0.0.1","169.254.169.254","10.0.0.1","100.64.0.1","192.168.0.1","::1","fc00::1","::ffff:127.0.0.1","2002:7f00:1::","2001:db8::1"] {
