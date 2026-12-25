@@ -1,14 +1,15 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import * as api from '$lib/api';
-	import { auth, openPlayer, openAddToPlaylist, playback } from '$lib/player.svelte';
+	import { personal, auth, openPlayer, openAddToPlaylist, playback } from '$lib/player.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import { displayedSong } from '$lib/track-metadata.svelte';
 	import { relevance } from '$lib/search-results';
 	import { Button } from '$lib/components/ui/button';
 	import TrackRow from './TrackRow.svelte';
 
-	type Entry = { song: api.SongItem; sources: string[] };
+	import { mergeSaved } from '$lib/personal';
+	import { LibraryIndex, type Entry } from '$lib/library-index';
 	let query = $state('');
 	let entries = $state.raw<Entry[]>([]);
 	let running = $state(false);
@@ -17,11 +18,11 @@
 	let started = $state(false);
 	let limit = $state(100);
 	let generation = 0;
-	const matches = $derived(query.trim() ? entries.filter(({song}) => {
+	const matches = $derived(query.trim() ? entries.filter(({variants}) => variants.some(song => {
 		const display = displayedSong(song);
 		return relevance(query, display.title, [display.artists, display.album].filter(Boolean).join(' ')) > 0 ||
 			relevance(query, song.title, [song.artists,song.album].filter(Boolean).join(' ')) > 0;
-	}) : []);
+	})) : []);
 	$effect(() => { query; limit = 100; });
 	$effect(() => {
 		auth.epoch;
@@ -33,32 +34,28 @@
 	async function scan() {
 		const g = ++generation, epoch = auth.epoch;
 		const current = () => g === generation && auth.epoch === epoch;
-		const found = new Map<string,Entry>();
+		const found = new LibraryIndex();
 		const seen = new Set<string>();
 		running = true; started = true; entries = []; scanned = 0; failures = 0;
-		function add(items: api.SongItem[], source: string) {
+		function add(items: api.SongItem[], label: string, id = 'local', album = false) {
 			if (!current()) return;
-			for (const song of items) {
-				if (!song.video_id) continue;
-				const prev = found.get(song.video_id);
-				if (!prev) found.set(song.video_id, {song,sources:[source]});
-				else if (!prev.sources.includes(source)) prev.sources.push(source);
-			}
-			entries = [...found.values()];
+			const playlist = album || id === 'local' || id === api.LIBRARY_SONGS_ID || id === api.LIBRARY_UPLOADS_ID ? undefined : id;
+			found.add(items, { id, label, playlist });
+			entries = found.results();
 		}
 		async function source(id: string, label: string, album = false) {
 			if (!current() || seen.has(id)) return;
 			seen.add(id);
 			try {
 				let page = album ? await api.getAlbum(id) : await api.getPlaylist(id);
-				add(page.items,label);
+				add(page.items,label,id,album);
 				let token = page.continuation;
 				const tokens = new Set<string>();
 				while (current() && token) {
 					if (tokens.has(token)) throw Error('Repeated continuation');
 					tokens.add(token);
 					const next = await api.getPlaylistMore(token);
-					add(next.items,label); token = next.continuation;
+					add(next.items,label,id,album); token = next.continuation;
 				}
 			} catch { if (current()) failures++; }
 			finally { if (current()) scanned++; }
@@ -74,15 +71,23 @@
 			}
 			if (!current()) return;
 			try {
-				const lists = await (auth.account?.signedIn ? api.getLibrary() : api.getLocalPlaylists());
+				const lists = mergeSaved(personal, await api.getLocalPlaylists(), 'playlist');
 				for (const list of lists) {
 					if (!current()) return;
-					if (list.kind === 'playlist' && list.id !== api.ON_REPEAT_ID) await source(list.id,list.title);
+					if (list.kind === 'playlist') await source(list.id,list.title);
 				}
 			} catch { if (current()) failures++; }
 			if (current() && auth.account?.signedIn) {
 				try {
-					for (const album of await api.getLibraryAlbums()) {
+					for (const list of await api.getLibrary()) {
+						if (!current()) return;
+						if (list.kind === 'playlist') await source(list.id,list.title);
+					}
+				} catch { if (current()) failures++; }
+			}
+			if (current()) {
+				try {
+					for (const album of mergeSaved(personal, auth.account?.signedIn ? await api.getLibraryAlbums() : [], 'album')) {
 						if (!current()) return;
 						if (album.kind === 'album') await source(album.id,album.title,true);
 					}
@@ -112,7 +117,15 @@
 		<div>
 			<TrackRow song={entry.song} index={i} lazy active={playback.now?.videoId === entry.song.video_id}
 				onplay={() => play(i)} onAdd={() => openAddToPlaylist(entry.song)} />
-			<p class="ml-12 truncate text-xs text-muted-foreground" title={entry.sources.join(' · ')}>{entry.sources.join(' · ')}</p>
+			<div class="ml-12 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+				{#each entry.sources as source (source.id)}
+					{#if source.playlist}
+						<a class="text-primary underline underline-offset-2" href={`/playlist/${encodeURIComponent(source.playlist)}?track=${encodeURIComponent(source.target)}`}>{source.label}</a>
+					{:else}
+						<span>{source.label}</span>
+					{/if}
+				{/each}
+			</div>
 		</div>
 	{/each}
 	{#if matches.length > limit}<Button variant="outline" onclick={() => limit += 100}>{t('common.show_more')}</Button>{/if}

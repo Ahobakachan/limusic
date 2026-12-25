@@ -1165,6 +1165,37 @@
 		restoreY = null;
 	});
 
+	// Resolve against the visible order, including tracks beyond the first virtual window.
+	const targetTrack = $derived(page.url.searchParams.get('track'));
+	let pendingTrack = $state<string | null>(null);
+	let highlighted = $state(-1);
+	$effect(() => {
+		id;
+		pendingTrack = targetTrack;
+		highlighted = -1;
+	});
+	$effect(() => {
+		const el = scrollerEl;
+		if (!el || !pendingTrack || loading || resorting || !sc.viewportPx || !sc.rowPx) return;
+		const row = shown.findIndex(item => item.video_id === pendingTrack);
+		if (row < 0) {
+			if (pl?.continuation && !loadingMore && !moreError) untrack(() => void loadMore());
+			return;
+		}
+		const top = sc.offsetPx + row * sc.rowPx - (el.clientHeight - sc.rowPx) / 2;
+		const frame = requestAnimationFrame(() => {
+			el.scrollTop = Math.max(0, top);
+			highlighted = row;
+			pendingTrack = null;
+		});
+		return () => cancelAnimationFrame(frame);
+	});
+	$effect(() => {
+		if (highlighted < 0) return;
+		const timer = setTimeout(() => { highlighted = -1; }, 2400);
+		return () => clearTimeout(timer);
+	});
+
 	// The playing track's row, and the queue's pill back to it while it is off screen (#366).
 	// Arithmetic on what the windowing already tracks, so it costs no layout read.
 	// ponytail: the first row holding the track, so a playlist with it twice jumps to the first.
@@ -1775,7 +1806,7 @@
 								<!-- data-row: what the scroller measures a row's real height from. -->
 								<div
 									role="listitem"
-									class="relative {rowDraggable(n) ? 'select-none' : ''} {dragFrom === n || (item.set_video_id && dragIds.has(item.set_video_id)) ? 'opacity-40' : ''}"
+									class="relative {highlighted === n ? 'bg-primary/25 ring-2 ring-inset ring-primary' : ''} {rowDraggable(n) ? 'select-none' : ''} {dragFrom === n || (item.set_video_id && dragIds.has(item.set_video_id)) ? 'opacity-40' : ''}"
 									data-playlist-index={n}
 									draggable={!selection.active && rowDraggable(n)}
 									data-row
