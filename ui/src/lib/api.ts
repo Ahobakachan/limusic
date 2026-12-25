@@ -444,6 +444,8 @@ export const toggleShuffle = () => invoke<void>('toggle_shuffle');
 export const setShuffle = (mode: 'off' | 'on' | 'dynamic') => invoke<void>('set_shuffle', { mode });
 export const setRepeat = (mode: RepeatMode) => invoke<void>('set_repeat', { mode });
 export const togglePause = () => invoke<void>('toggle_pause');
+export const setSleepTimer = (minutes: number) => invoke<void>('set_sleep_timer', { minutes });
+export const sleepTimerRemaining = () => invoke<number>('sleep_timer_remaining');
 export const seek = (position: number) => invoke<void>('seek', { position });
 export const setVolume = (volume: number) => invoke<void>('set_volume', { volume });
 export const setKaraoke = (enabled: boolean) => invoke<void>('set_karaoke', { enabled });

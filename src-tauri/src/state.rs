@@ -131,6 +131,8 @@ pub struct AppState {
     /// True only while we hold the music paused because of other media, so we resume our own
     /// pause and never one the user made.
     auto_paused: AtomicBool,
+    // 0 = off, u64::MAX = end of song, otherwise Unix milliseconds.
+    sleep_timer: AtomicU64,
     /// Bumped on every state change and settings change; a delayed action runs only if it is
     /// still the latest.
     auto_pause_gen: AtomicU64,
@@ -801,6 +803,7 @@ impl AppState {
             auto_pause_enabled: AtomicBool::new(false),
             external_audio: AtomicBool::new(false),
             auto_paused: AtomicBool::new(false),
+            sleep_timer: AtomicU64::new(0),
             auto_pause_gen: AtomicU64::new(0),
             remote_on: AtomicBool::new(false),
             remote_gen: AtomicU64::new(0),
@@ -2137,6 +2140,65 @@ impl AppState {
         }
     }
 
+    /// Native timer, independent of the webview and its background throttling.
+    pub fn sleep_timer_remaining(&self) -> i64 {
+        match self.sleep_timer.load(Ordering::SeqCst) {
+            0 => 0,
+            u64::MAX => -1,
+            deadline => (deadline.saturating_sub(unix_millis()).div_ceil(1000).max(1)) as i64,
+        }
+    }
+
+    pub async fn set_sleep_timer(self: &Arc<Self>, minutes: i64) -> Result<(), String> {
+        if minutes < -1 || minutes > 1440 { return Err("invalid sleep timer".into()); }
+        if minutes != 0 && (self.showing_remote() || self.lt.in_room().await) {
+            return Err("Sleep timer is for local playback only".into());
+        }
+        let mut q = self.queue.lock().await;
+        if minutes == -1 && (self.player.is_idle() || self.current_loading() || self.player.is_crossfading()) {
+            return Err("Start a track before setting an end-of-song timer".into());
+        }
+        let deadline = match minutes {
+            0 => 0,
+            -1 => u64::MAX,
+            _ => unix_millis() + minutes as u64 * 60_000,
+        };
+        if minutes == -1 {
+            // Prevent the queued file or crossfade from starting before the EOF event.
+            self.player.clear_playlist().map_err(|e| e.to_string())?;
+            q.forget_lookahead();
+        }
+        let old = self.sleep_timer.swap(deadline, Ordering::SeqCst);
+        drop(q);
+        if old == u64::MAX && deadline != u64::MAX {
+            let me = self.clone();
+            let gen = self.generation.load(Ordering::SeqCst);
+            tauri::async_runtime::spawn(async move { me.prime_lookahead(gen).await });
+        }
+        if minutes > 0 {
+            let me = self.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    if me.sleep_timer.load(Ordering::SeqCst) != deadline { return; }
+                    if unix_millis() >= deadline {
+                        if me.sleep_timer.compare_exchange(deadline, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                            me.auto_paused.store(false, Ordering::Relaxed);
+                            me.auto_pause_gen.fetch_add(1, Ordering::SeqCst);
+                            let _ = me.player.pause();
+                        }
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            });
+        }
+        Ok(())
+    }
+
+    fn take_end_sleep_timer(&self) -> bool {
+        self.sleep_timer.compare_exchange(u64::MAX, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    }
+
     /// Play/pause toggle that also starts a *restored* (or exhausted) queue: if mpv has nothing
     /// loaded but the queue is non-empty, load the current track (applying any resume position);
     /// otherwise just toggle mpv. Keeps the UI's single play/pause button working after a restart.
@@ -2345,6 +2407,20 @@ impl AppState {
             // file (`start_current` cleared it), so it sits idle until then.
             if self.current_loading() {
                 tracing::info!("track ended while the next one loads, waiting for it");
+                return;
+            }
+            if self.take_end_sleep_timer() {
+                self.auto_paused.store(false, Ordering::Relaxed);
+                self.auto_pause_gen.fetch_add(1, Ordering::SeqCst);
+                self.generation.fetch_add(1, Ordering::SeqCst);
+                q.forget_lookahead();
+                let _ = self.player.stop();
+                self.latest_position.store(0.0f64.to_bits(), Ordering::SeqCst);
+                drop(q);
+                self.flush_position();
+                self.emit_own("playback-state", "paused");
+                self.media_set_playing(false);
+                self.lt_on_play_state(false).await;
                 return;
             }
             match next_index(q.items.len(), q.current, q.repeat) {
@@ -2916,6 +2992,7 @@ impl AppState {
         for _ in 0..3 {
             let next_idx = {
                 let q = self.queue.lock().await;
+                if self.sleep_timer.load(Ordering::SeqCst) == u64::MAX { return; }
                 // Repeat-one primes nothing: mpv loops the file itself (next_index → None).
                 let Some(next) = next_index(q.items.len(), q.current, q.repeat) else { return };
                 if q.lookahead_loaded == Some(next) {
@@ -3065,6 +3142,7 @@ impl AppState {
             return;
         }
         let mut q = self.queue.lock().await;
+        if self.sleep_timer.load(Ordering::SeqCst) == u64::MAX { return; }
         // The queue can change under a resolve (a guest add inserts at current+1) — enqueueing
         // then would gaplessly play the wrong song. Verify the slot still holds the same track.
         if q.items.get(next_idx).map(|i| i.video_id != next_video).unwrap_or(true) {
@@ -5076,6 +5154,12 @@ impl AppState {
     /// so nothing else resets them, and the whole loop used to count once. The duration is kept:
     /// it is the same file, and mpv won't report it again.
     pub async fn on_looped(&self) {
+        if self.take_end_sleep_timer() {
+            self.auto_paused.store(false, Ordering::Relaxed);
+            self.auto_pause_gen.fetch_add(1, Ordering::SeqCst);
+            let _ = self.player.pause();
+            return;
+        }
         let duration = {
             let mut q = self.queue.lock().await;
             self.new_play(&mut q);
@@ -7020,6 +7104,11 @@ fn loading_current(loading: u64, generation: u64) -> bool {
 
 /// The queue index that plays after `current`, honoring repeat-all wrap. `None` at the tail
 /// when repeat is off (exhausted) or one (mpv loops the file itself — the queue never advances).
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_millis() as u64
+}
+
 fn next_index(len: usize, current: usize, repeat: RepeatMode) -> Option<usize> {
     if len == 0 {
         return None;

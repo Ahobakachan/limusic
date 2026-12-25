@@ -233,6 +233,16 @@ pub async fn toggle_pause(state: St<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn set_sleep_timer(state: St<'_>, minutes: i64) -> Result<(), String> {
+    state.inner().clone().set_sleep_timer(minutes).await
+}
+
+#[tauri::command]
+pub fn sleep_timer_remaining(state: St<'_>) -> i64 {
+    state.sleep_timer_remaining()
+}
+
+#[tauri::command]
 pub async fn seek(state: St<'_>, position: f64) -> Result<(), String> {
     // Routed through AppState so a Listen Together host broadcasts the seek and a guest is blocked.
     state.user_seek(position).await

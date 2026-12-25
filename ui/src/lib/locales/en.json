@@ -403,6 +403,14 @@
 		"no_channels": "YouTube did not return any selectable channels."
 	},
 	"player": {
+		"sleep_timer": "Sleep timer",
+		"sleep_hint": "Pause playback when the timer expires.",
+		"sleep_end": "After current track",
+		"sleep_custom": "Custom (minutes)",
+		"sleep_start": "Start",
+		"sleep_cancel": "Cancel timer",
+		"sleep_minutes": "{minutes} min",
+		"sleep_set": "Set timer",
 		"link_playing_on": "Playing on {name}",
 		"link_paused_on": "Paused on {name}",
 		"link_continue_here": "Continue here",

@@ -1639,6 +1639,8 @@ pub fn run() {
             commands::set_shuffle,
             commands::set_repeat,
             commands::toggle_pause,
+            commands::set_sleep_timer,
+            commands::sleep_timer_remaining,
             commands::seek,
             commands::playback_clock,
             commands::set_volume,

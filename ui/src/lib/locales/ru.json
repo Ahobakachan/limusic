@@ -225,6 +225,14 @@
 		"discord": "Присоединяйтесь к Discord-серверу Limusic"
 	},
 	"player": {
+		"sleep_timer": "Таймер сна",
+		"sleep_hint": "Приостановить воспроизведение по таймеру.",
+		"sleep_end": "После текущего трека",
+		"sleep_custom": "Своё время (минуты)",
+		"sleep_start": "Запустить",
+		"sleep_cancel": "Отменить таймер",
+		"sleep_minutes": "{minutes} мин",
+		"sleep_set": "Установить таймер",
 		"play": "Воспроизвести",
 		"pause": "Пауза",
 		"next": "Следующий трек",
