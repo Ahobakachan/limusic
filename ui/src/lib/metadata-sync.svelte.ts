@@ -1,11 +1,11 @@
 import { linkMetadataReply, onLinkMetadataPull } from './api';
 import { link } from './link.svelte';
-import { metadataSnapshot, trackOverride, saveOverride } from './track-metadata.svelte';
+import { metadataSnapshot, trackOverride, saveOverride, saveOverrides } from './track-metadata.svelte';
 import { artworkSnapshot, compareAndSwapArtwork } from './track-artwork.svelte';
 import { BACKUP_FORMAT, BACKUP_VERSION, parseMetadataBackup, MAX_COVER_BYTES, type ArtworkRecord } from './metadata-backup';
 import { parsePull, snapshotChunk, syncVideoId, SYNC_MAX_BYTES, encodeChunk, EDIT_MAX_BYTES, parseEditChunk, decodeEditChunk, type EditChunk } from './metadata-sync';
 
-import { canonicalTrack, parseMutation, compareMutation, digestBytes } from './metadata-mutation';
+import { canonicalTrack, parseMutation, compareMutation, digestBytes, planBatch } from './metadata-mutation';
 
 type Snapshot = { bytes: Uint8Array<ArrayBuffer>; revision: string; created: number };
 const transfers = new Map<string, { request: string; snapshot: Snapshot }>();
@@ -97,6 +97,13 @@ async function acceptEdit(from:string, a:EditChunk) {
             result=compareMutation(current,mutation.base,mutation.value);
             if (result==='write') {
                 try { saveOverride(mutation.id,mutation.value??undefined); result='applied'; }
+                catch { result='error'; }
+            }
+        } else if (mutation.kind==='batch') {
+            const plan=planBatch(mutation.edits,id=>canonicalTrack(id,trackOverride(id)));
+            result=plan.status;
+            if (result==='write') {
+                try { saveOverrides(plan.writes); result='applied'; }
                 catch { result='error'; }
             }
         } else {
